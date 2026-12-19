@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
+.claude/
+.dex/
+lean/**/.lake/
+lean/**/build/
+*.facts
+.tmp/
