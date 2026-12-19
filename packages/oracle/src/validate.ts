@@ -20,7 +20,7 @@ function isObject(value: unknown): boolean {
 function int64(value: unknown): boolean {
   return (
     typeof value === "string" &&
-    /^-?[0-9]+$/.test(value) &&
+    /^(?:0|-?[1-9][0-9]*)$/.test(value) &&
     BigInt(value) >= -(2n ** 63n) &&
     BigInt(value) < 2n ** 63n
   );
@@ -148,7 +148,8 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
     pred.size === predicates.length && globalTypes.size === globals.length,
     "Duplicate declaration",
   );
-  for (const p of predicates)
+  for (const p of predicates) {
+    requireValid(p.name !== "allow" && p.name !== "deny", "Reserved authorization predicate");
     requireValid(
       typeof p.name === "string" &&
         ["fact", "derived"].includes(p.kind) &&
@@ -157,6 +158,7 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
         (p.acceptContext === undefined || typeof p.acceptContext === "boolean"),
       "Invalid predicate declaration",
     );
+  }
   for (const g of globals)
     requireValid(typeof g.name === "string" && types.has(g.typeName), "Invalid global declaration");
   const variableTypes = new Map<string, string>();
@@ -349,7 +351,7 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       );
     for (const row of table.rows) {
       requireValid(isObject(row), "Invalid table row");
-      for (const cell of Object.values(row)) if (cell !== null) validateValue(cell);
+      for (const [, cell] of Object.entries(row)) if (cell !== null) validateValue(cell);
     }
   }
   for (const mapping of tables) {

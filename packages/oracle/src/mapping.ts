@@ -1,5 +1,9 @@
-import { matchesComparison, uniqueTuples } from "./canonical.js";
+import { canonicalizeGroundValue, matchesComparison, uniqueTuples } from "./canonical.js";
 import type { GroundFact, GroundValue, SemanticBundle, WhereAst } from "./types.js";
+
+function getCell(row: Record<string, GroundValue | null>, column: string): GroundValue | null {
+  return Object.hasOwn(row, column) ? (row[column] ?? null) : null;
+}
 
 function evalWhere(where: WhereAst, row: Record<string, GroundValue | null>): boolean {
   switch (where.kind) {
@@ -8,11 +12,11 @@ function evalWhere(where: WhereAst, row: Record<string, GroundValue | null>): bo
     case "or":
       return where.items.some((item) => evalWhere(item, row));
     case "is_null":
-      return row[where.column] == null;
+      return getCell(row, where.column) == null;
     case "is_not_null":
-      return row[where.column] != null;
+      return getCell(row, where.column) != null;
     case "cmp": {
-      const cell = row[where.column];
+      const cell = getCell(row, where.column);
       return cell != null && matchesComparison(where.op, cell, where.value);
     }
   }
@@ -28,17 +32,17 @@ export function projectTables(bundle: SemanticBundle): GroundFact[] {
       if (table.tableName !== mapping.tableName) continue;
       for (const row of table.rows) {
         if (mapping.where && !evalWhere(mapping.where, row)) continue;
-        if (mapping.columns.some(({ column }) => row[column] == null)) continue;
+        if (mapping.columns.some(({ column }) => getCell(row, column) == null)) continue;
         tuples.push(
           mapping.columns.map(({ column, termType }) => {
-            const cell = row[column]!;
+            const cell = getCell(row, column)!;
             if (bundle.declarations.entities.includes(termType)) {
               if (cell.kind === "string")
                 return { kind: "identity", entityType: termType, id: cell.value };
               if (cell.kind === "identity")
                 return { kind: "identity", entityType: termType, id: cell.id };
             }
-            return cell;
+            return canonicalizeGroundValue(cell);
           }),
         );
       }

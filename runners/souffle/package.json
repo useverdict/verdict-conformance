@@ -1,0 +1,23 @@
+{
+  "name": "verdict-conformance-souffle",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "bin": {
+    "verdict-conformance-souffle": "./dist/cli.js"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@useverdict/oracle": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5"
+  }
+}

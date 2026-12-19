@@ -314,3 +314,94 @@ test.each([
   bundle.rules.denies[0]!.body = { kind: "cmp", op, left: constant(left), right: constant(right) };
   expect(() => validateSemanticBundle(bundle)).toThrow(message);
 });
+
+test("canonicalizes timestamp aliases and negative epochs in query results", () => {
+  const bundle = fixture();
+  bundle.declarations.predicates.push({
+    name: "timestamps",
+    argTypes: ["timestamptz"],
+    kind: "fact",
+  });
+  const values: GroundValue[] = [
+    { kind: "timestamptz", epochMicros: "0", iso: "1970-01-01T01:00:00+01:00" },
+    { kind: "timestamptz", epochMicros: "0", iso: "1970-01-01T00:00:00Z" },
+    { kind: "timestamptz", epochMicros: "-1", iso: "1969-12-31T23:59:59.999999Z" },
+    { kind: "timestamptz", epochMicros: "-1000000", iso: "ignored" },
+    { kind: "timestamptz", epochMicros: "9223372036854775807", iso: "ignored" },
+    { kind: "timestamptz", epochMicros: "-9223372036854775808", iso: "ignored" },
+  ];
+  bundle.groundFacts.push(...values.map((value) => ({ predicate: "timestamps", terms: [value] })));
+  bundle.requests[0]!.operations = [
+    { id: "t", kind: "query", predicate: "timestamps", args: [{ free: "t" }] },
+  ];
+  expect(evaluateBundle(bundle)[0]!.operations[0]!.result).toEqual({
+    kind: "tuples",
+    tuples: [
+      [
+        {
+          kind: "timestamptz",
+          epochMicros: "-9223372036854775808",
+          iso: "-290308-12-21T19:59:05.224192Z",
+        },
+      ],
+      [{ kind: "timestamptz", epochMicros: "-1000000", iso: "1969-12-31T23:59:59Z" }],
+      [{ kind: "timestamptz", epochMicros: "-1", iso: "1969-12-31T23:59:59.999999Z" }],
+      [{ kind: "timestamptz", epochMicros: "0", iso: "1970-01-01T00:00:00Z" }],
+      [
+        {
+          kind: "timestamptz",
+          epochMicros: "9223372036854775807",
+          iso: "+294247-01-10T04:00:54.775807Z",
+        },
+      ],
+    ],
+  });
+});
+
+test.each(["001", "-0"])("rejects a noncanonical int64 wire value %s", (value) => {
+  const bundle = fixture();
+  bundle.declarations.predicates.push({ name: "ints", argTypes: ["int"], kind: "fact" });
+  bundle.groundFacts.push({ predicate: "ints", terms: [{ kind: "int", value }] });
+  expect(() => validateSemanticBundle(bundle)).toThrow("Invalid int64");
+});
+
+test.each(["allow", "deny"])("rejects reserved predicate declaration %s", (name) => {
+  const bundle = fixture();
+  bundle.declarations.predicates.push({ name, argTypes: ["Node", "string", "Node"], kind: "fact" });
+  expect(() => validateSemanticBundle(bundle)).toThrow("Reserved authorization predicate");
+});
+
+test("treats absent constructor columns as null during physical projection", () => {
+  const bundle = fixture();
+  bundle.level = "physical-sql";
+  bundle.groundFacts = [];
+  bundle.declarations.tables = [
+    {
+      predicate: "edge",
+      tableName: "links",
+      columns: [
+        { column: "src", termType: "Node" },
+        { column: "dst", termType: "Node" },
+      ],
+      where: { kind: "is_null", column: "constructor" },
+    },
+  ];
+  bundle.physicalTables = [
+    {
+      tableName: "links",
+      columns: ["src", "dst", "constructor"].map((name) => ({
+        name,
+        sqlType: "text",
+        nullable: true,
+      })),
+      rows: [
+        {},
+        { src: str("a"), dst: str("b") },
+        { src: str("a"), dst: str("c"), constructor: str("present") },
+      ],
+    },
+  ];
+  expect(projectTables(bundle)).toEqual([{ predicate: "edge", terms: [entity("a"), entity("b")] }]);
+  bundle.declarations.tables[0]!.columns[0]!.column = "constructor";
+  expect(projectTables(bundle)).toEqual([]);
+});

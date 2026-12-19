@@ -14,6 +14,40 @@ function integer(a: string, b: string): number {
     y = BigInt(b);
   return x < y ? -1 : x > y ? 1 : 0;
 }
+/** Convert epoch microseconds to a proleptic Gregorian UTC timestamp.
+ * Euclidean division preserves a nonnegative fractional second before the epoch.
+ */
+export function formatUtcTimestamptz(epochMicros: string): string {
+  const epoch = BigInt(epochMicros);
+  const micros = ((epoch % 1000000n) + 1000000n) % 1000000n;
+  const seconds = (epoch - micros) / 1000000n;
+  const clock = ((seconds % 86400n) + 86400n) % 86400n;
+  const days = (seconds - clock) / 86400n;
+
+  // Gregorian calendar conversion using 400-year eras, including extended years.
+  const shifted = days + 719468n;
+  const dayOfEra = ((shifted % 146097n) + 146097n) % 146097n;
+  const era = (shifted - dayOfEra) / 146097n;
+  const yearOfEra = (dayOfEra - dayOfEra / 1460n + dayOfEra / 36524n - dayOfEra / 146096n) / 365n;
+  const dayOfYear = dayOfEra - (365n * yearOfEra + yearOfEra / 4n - yearOfEra / 100n);
+  const monthIndex = (5n * dayOfYear + 2n) / 153n;
+  const day = dayOfYear - (153n * monthIndex + 2n) / 5n + 1n;
+  const month = monthIndex + (monthIndex < 10n ? 3n : -9n);
+  const year = era * 400n + yearOfEra + (month <= 2n ? 1n : 0n);
+  const pad = (value: bigint, width = 2) => value.toString().padStart(width, "0");
+  const yearText =
+    year < 0n ? "-" + pad(-year, 6) : year > 9999n ? "+" + pad(year, 6) : pad(year, 4);
+  const date = yearText + "-" + pad(month) + "-" + pad(day);
+  const time = pad(clock / 3600n) + ":" + pad((clock / 60n) % 60n) + ":" + pad(clock % 60n);
+  return date + "T" + time + (micros === 0n ? "" : "." + pad(micros, 6)) + "Z";
+}
+
+/** Normalize the wire representation of equal timestamp values. */
+export function canonicalizeGroundValue(value: GroundValue): GroundValue {
+  if (value.kind !== "timestamptz") return value;
+  return { ...value, iso: formatUtcTimestamptz(value.epochMicros) };
+}
+
 /** Compare values in canonical order. */
 export function compareGroundValues(a: GroundValue, b: GroundValue): number {
   if (a.kind !== b.kind) return ranks[a.kind] - ranks[b.kind];

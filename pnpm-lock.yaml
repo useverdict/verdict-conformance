@@ -188,6 +188,16 @@ importers:
         specifier: ^24.19.5
         version: 24.19.5
 
+  runners/souffle:
+    dependencies:
+      '@useverdict/oracle':
+        specifier: workspace:*
+        version: link:../../packages/oracle
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+
 packages:
 
   '@esbuild/aix-ppc64@0.28.2':

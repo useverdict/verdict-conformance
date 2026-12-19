@@ -1,5 +1,6 @@
 import { branches, ready } from "./conditions.js";
 import {
+  canonicalizeGroundValue,
   compareGroundValues,
   compareTuples,
   matchesComparison,
@@ -124,7 +125,7 @@ export function evaluateBundle(bundle: SemanticBundle): RequestResult[] {
     const insert = (predicate: string, tuple: GroundValue[]) => {
       const tuples = relations.get(predicate) ?? [];
       if (tuples.some((existing) => compareTuples(existing, tuple) === 0)) return false;
-      tuples.push(tuple);
+      tuples.push(tuple.map(canonicalizeGroundValue));
       relations.set(predicate, tuples);
       return true;
     };
@@ -192,7 +193,10 @@ function evaluateOperation(operation: BundleOperation, relations: Relations): Op
   if (operation.kind === "authorize")
     return { kind: "boolean", value: authorized(operation.resource) };
   if (operation.kind === "filter")
-    return { kind: "values", values: operation.candidates.filter(authorized) };
+    return {
+      kind: "values",
+      values: operation.candidates.filter(authorized).map(canonicalizeGroundValue),
+    };
   const domain =
     operation.kind === "enumerate"
       ? (relations.get("allow") ?? []).map((tuple) => tuple[2]!)
@@ -204,6 +208,8 @@ function evaluateOperation(operation: BundleOperation, relations: Relations): Op
   );
   return {
     kind: "values",
-    values: uniqueTuples(values.map((value) => [value])).map((tuple) => tuple[0]!),
+    values: uniqueTuples(values.map((value) => [canonicalizeGroundValue(value)])).map(
+      (tuple) => tuple[0]!,
+    ),
   };
 }
