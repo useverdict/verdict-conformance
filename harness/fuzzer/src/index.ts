@@ -16,3 +16,20 @@ export type {
   TriadCampaignSummary,
   TriadDiscrepancy,
 } from "./coordinator.js";
+export { campaignLevel2Bundle, runLevel2Campaign } from "./level2.js";
+export type { Level2CampaignSummary, Level2Engine, Level2Options } from "./level2.js";
+export {
+  createNegativeWorker,
+  generateNegativeCase,
+  mutatePolicyVd,
+  declaresUntypedTableArg,
+  runNegativeCampaign,
+  NegativeWorker,
+} from "./negative.js";
+export type {
+  NegativeCampaignSummary,
+  NegativeCase,
+  NegativeOptions,
+  NegativeWatchdogError,
+  NegativeWorkerResponse,
+} from "./negative.js";

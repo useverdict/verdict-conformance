@@ -29,6 +29,17 @@ export type GeneratorOptions = {
   allowNullaryPredicates?: boolean;
   /** Target minimum rule/row counts for stress or shrinker fixtures. */
   sizeProfile?: "compact" | "large";
+  /** Force the physical SQL dialect for Level 2 bundles (default: per-seed draw). */
+  dialect?: "pg" | "sqlite";
+  /**
+   * Emit the SDK Level 2 profile: no logical `timestamptz` terms, full signed `int64`
+   * globals/constants, single-predicate linear plus chained cross-SCC recursion
+   * (matching the Level 1 campaign mode), and — on PostgreSQL seeds — physical
+   * `"timestamptz:s"`/`"timestamptz:ms"` columns mapped onto logical `int`
+   * predicates with epoch-millisecond/second `{ kind: "int" }` row cells and a
+   * nullable `deleted_at timestamptz` filter column tested via `@where(deleted_at == null)`.
+   */
+  mappedTimestamptzInt?: boolean;
 };
 
 type PredicateInfo = {
@@ -52,6 +63,10 @@ type DomainPool = {
   useUuidIds: boolean;
   scalarType: "int" | "string" | "timestamptz" | "bool";
   orderedScalarType: "int" | "string" | "timestamptz";
+  /** SDK Level 2 mapped-timestamptz unit for `"timestamptz:s"`/`"timestamptz:ms"` columns. */
+  mappedTimestamptzUnit?: "s" | "ms";
+  /** Epoch `int` cell values within PostgreSQL 4-digit UTC year bounds for the mapped unit. */
+  epochValues: GroundValue[];
 };
 
 const ADVERSARIAL_STRINGS = [
@@ -105,6 +120,30 @@ const TIMESTAMP_EPOCHS = [
   "9223372036854775807",
 ];
 
+/** Epoch seconds within PostgreSQL's 4-digit UTC year bounds (0001-01-01 through 9999-12-31). */
+const TIMESTAMP_S_EPOCHS = [
+  "-62135596800", // 0001-01-01T00:00:00Z lower 4-digit UTC year bound
+  "-86400", // pre-1970 negative epoch (1969-12-31T00:00:00Z)
+  "-1000", // pre-1970 negative epoch (1969-12-31T23:44:59Z... just before the epoch)
+  "-1", // 1969-12-31T23:59:59Z
+  "0", // 1970-01-01T00:00:00Z
+  "1",
+  "1700000000", // contemporary timestamp (2023-11-14T22:13:20Z)
+  "253402300799", // 9999-12-31T23:59:59Z upper 4-digit UTC year bound
+];
+
+/** Epoch milliseconds within PostgreSQL's 4-digit UTC year bounds. */
+const TIMESTAMP_MS_EPOCHS = [
+  "-62135596800000",
+  "-86400000", // pre-1970 negative epoch milliseconds (one day before the epoch)
+  "-1000", // pre-1970 negative epoch milliseconds (one second before the epoch)
+  "-1",
+  "0",
+  "1",
+  "1700000000123", // contemporary timestamp milliseconds
+  "253402300799999",
+];
+
 const ALL_OPS: ComparisonOp[] = ["eq", "neq", "lt", "lte", "gt", "gte"];
 const EQ_OPS: ComparisonOp[] = ["eq", "neq"];
 const ORDERED_OPS: ComparisonOp[] = ["lt", "lte", "gt", "gte"];
@@ -116,11 +155,24 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
   const rng = new Prng(`${options.level}:${options.seed}`);
   const large = options.sizeProfile === "large";
   const allowDerivedNegation = options.allowDerivedNegation ?? false;
+  // SDK Level 2 profile: stay within the released SDK language surface so every
+  // `verdict-go@0.3.0-alpha.10` and `@useverdict/*@0.3.0-alpha.0` target can execute
+  // the bundle. Default (Triad) generation is unchanged.
+  const sdkLevel2 = options.mappedTimestamptzInt === true;
+  const allowMutualRecursion = sdkLevel2
+    ? options.allowMutualRecursion === true
+    : options.allowMutualRecursion !== false;
 
-  const useTimestamptz = rng.bool(0.45) && options.allowTimestamptz !== false;
-  const useInt64Full = rng.bool(0.6);
-  const useSqliteDialect = options.level === "physical-sql" && rng.bool(0.35);
+  const useTimestamptz = !sdkLevel2 && rng.bool(0.45) && options.allowTimestamptz !== false;
+  const useInt64Full = sdkLevel2 || rng.bool(0.6);
+  const useSqliteDialect =
+    options.level === "physical-sql" &&
+    (options.dialect ? options.dialect === "sqlite" : rng.bool(0.35));
   const useUuidIds = !useSqliteDialect && rng.bool(0.45);
+  // PostgreSQL-only: physical TIMESTAMPTZ columns mapped onto logical int predicates.
+  // SQLite has no timestamptz storage and the TS SDKs reject mapped timestamptz columns.
+  const mappedTimestamptzUnit =
+    sdkLevel2 && !useSqliteDialect && rng.bool(0.55) ? (rng.bool(0.5) ? "s" : "ms") : undefined;
 
   const capabilities = buildCapabilities(
     rng,
@@ -136,6 +188,7 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
     useSqliteDialect,
     useUuidIds,
     large,
+    mappedTimestamptzUnit,
   );
   const globals = buildGlobals(rng, pool);
   const predicates = buildPredicates(
@@ -152,7 +205,7 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
   const helpers = buildHelperRules(rng, pool, predicates, globals, nextRuleId, {
     allowDerivedNegation,
     large,
-    allowMutualRecursion: options.allowMutualRecursion !== false,
+    allowMutualRecursion,
   });
   const allows = buildAuthRules(
     rng,
@@ -250,6 +303,7 @@ function buildDomainPool(
   useSqliteDialect: boolean,
   useUuidIds: boolean,
   large: boolean,
+  mappedTimestamptzUnit?: "s" | "ms",
 ): DomainPool {
   const hasAux = rng.bool(0.65) || large;
   const auxEntityType = hasAux ? rng.pick(["Group", "Folder", "Team"]) : undefined;
@@ -288,6 +342,17 @@ function buildDomainPool(
     value,
   }));
 
+  // Epoch cells for mapped timestamptz columns: signed int64 seconds/milliseconds within
+  // PostgreSQL's 4-digit UTC year bounds, spanning pre-1970 negative epochs, 0, contemporary
+  // timestamps, and both year boundaries. int64 extremes stay in the general int pool for
+  // globals/constants and never land in timestamptz columns (which would overflow DDL bounds).
+  const epochValues: GroundValue[] = mappedTimestamptzUnit
+    ? rng
+        .shuffle(mappedTimestamptzUnit === "s" ? TIMESTAMP_S_EPOCHS : TIMESTAMP_MS_EPOCHS)
+        .slice(0, 4)
+        .map((value) => ({ kind: "int", value }))
+    : [];
+
   const tsValues: GroundValue[] = rng
     .sampleDistinct(TIMESTAMP_EPOCHS, 3)
     .map((epochMicros, idx) => {
@@ -323,7 +388,9 @@ function buildDomainPool(
   const orderedChoices: ("int" | "string" | "timestamptz")[] = useTimestamptz
     ? ["int", "string", "timestamptz"]
     : ["int", "string"];
-  const orderedScalarType = rng.pick(orderedChoices);
+  // Mapped timestamptz columns carry logical int epochs: keep the ordered scalar int
+  // so `attr` and its comparisons bind epoch cells against int globals/constants.
+  const orderedScalarType = mappedTimestamptzUnit ? "int" : rng.pick(orderedChoices);
   const scalarType: "int" | "string" | "timestamptz" | "bool" = rng.bool(0.25)
     ? "bool"
     : orderedScalarType;
@@ -341,6 +408,8 @@ function buildDomainPool(
     useUuidIds,
     scalarType,
     orderedScalarType,
+    ...(mappedTimestamptzUnit ? { mappedTimestamptzUnit } : {}),
+    epochValues,
   };
 }
 
@@ -927,9 +996,18 @@ function buildGroundFacts(
   return facts;
 }
 
-function sqlTypeFor(typeName: string, pool: DomainPool, rng: Prng): string {
+/** Physical SQL type for a logical term type; mapped timestamptz columns override int storage. */
+function sqlTypeFor(
+  typeName: string,
+  pool: DomainPool,
+  rng: Prng,
+  allowMappedTimestamptz = false,
+): string {
   switch (typeName) {
     case "int":
+      if (allowMappedTimestamptz && pool.mappedTimestamptzUnit) {
+        return `timestamptz:${pool.mappedTimestamptzUnit}`;
+      }
       return pool.useSqliteDialect
         ? "integer"
         : pool.useInt64Full
@@ -979,11 +1057,14 @@ function buildPhysicalData(
       const filterColType = rng.pick(["bool", "int", "string"] as const);
       const extraFilterCol = "f_flag";
       const nullFilterCol = "deleted_at";
+      // Mapped-column physical types: int args ride on timestamptz:s/timestamptz:ms in the
+      // SDK Level 2 profile; entity/bool/string args keep their dialect-specific storage.
+      const mappedColSqlTypes = mappedCols.map((col) => sqlTypeFor(col.termType, pool, rng, true));
 
       const tableColumns: SemanticBundle["physicalTables"][number]["columns"] = [
-        ...mappedCols.map(({ column, termType }) => ({
+        ...mappedCols.map(({ column }, idx) => ({
           name: column,
-          sqlType: sqlTypeFor(termType, pool, rng),
+          sqlType: mappedColSqlTypes[idx]!,
           nullable: true,
         })),
         {
@@ -993,12 +1074,24 @@ function buildPhysicalData(
         },
         {
           name: nullFilterCol,
-          sqlType: pool.useTimestamptz && !pool.useSqliteDialect ? "timestamptz" : "text",
+          sqlType: pool.mappedTimestamptzUnit
+            ? `timestamptz:${pool.mappedTimestamptzUnit}`
+            : pool.useTimestamptz && !pool.useSqliteDialect
+              ? "timestamptz"
+              : "text",
           nullable: true,
         },
       ];
 
-      const where = buildWhereClause(rng, pool, extraFilterCol, nullFilterCol, filterColType);
+      // Nullable deleted_at timestamptz is exercised through @where(deleted_at == null).
+      const where = buildWhereClause(
+        rng,
+        pool,
+        extraFilterCol,
+        nullFilterCol,
+        filterColType,
+        pool.mappedTimestamptzUnit !== undefined,
+      );
       tables.push({
         predicate: pred.name,
         tableName,
@@ -1036,7 +1129,9 @@ function buildPhysicalData(
       }
 
       for (let r = 0; r < rowCount; r++) {
-        const tuple = pred.argTypes.map((ty) => pickValue(rng, pool, ty));
+        const tuple = pred.argTypes.map((ty, idx) =>
+          pickCellValue(rng, pool, ty, mappedColSqlTypes[idx]),
+        );
         rows.push(
           makePhysicalRow(
             rng,
@@ -1054,8 +1149,8 @@ function buildPhysicalData(
       // Inject dirty rows: NULL in mapped column, NULL in @where column, omitted key, exact duplicate
       if (mappedCols.length > 0) {
         const dirtyMapped: Record<string, GroundValue | null> = {};
-        for (const col of mappedCols) {
-          dirtyMapped[col.column] = pickRawCell(rng, pool, col.termType);
+        for (const [idx, col] of mappedCols.entries()) {
+          dirtyMapped[col.column] = pickRawCell(rng, pool, col.termType, mappedColSqlTypes[idx]);
         }
         dirtyMapped[mappedCols[0]!.column] = null;
         dirtyMapped[extraFilterCol] = pickValue(rng, pool, filterColType);
@@ -1082,8 +1177,32 @@ function buildPhysicalData(
   return { tables, physicalTables };
 }
 
-function pickRawCell(rng: Prng, pool: DomainPool, termType: string): GroundValue {
-  const val = pickValue(rng, pool, termType);
+/** Pick a mapped-column cell: epoch int seconds/milliseconds for timestamptz columns. */
+function pickCellValue(
+  rng: Prng,
+  pool: DomainPool,
+  termType: string,
+  sqlType?: string,
+): GroundValue {
+  if (isMappedTimestamptzSqlType(sqlType)) {
+    return pickEpochCell(rng, pool);
+  }
+  return pickValue(rng, pool, termType);
+}
+
+function isMappedTimestamptzSqlType(sqlType: string | undefined): boolean {
+  return sqlType === "timestamptz:s" || sqlType === "timestamptz:ms";
+}
+
+function pickEpochCell(rng: Prng, pool: DomainPool): GroundValue {
+  if (pool.epochValues.length === 0) {
+    return { kind: "int", value: "0" };
+  }
+  return rng.pick(pool.epochValues);
+}
+
+function pickRawCell(rng: Prng, pool: DomainPool, termType: string, sqlType?: string): GroundValue {
+  const val = pickCellValue(rng, pool, termType, sqlType);
   if (val.kind === "identity") {
     // Exercise both raw string coercion and cross-type identity coercion
     const mode = rng.int(0, 2);
@@ -1128,9 +1247,11 @@ function makePhysicalRow(
   row[extraFilterCol] = rng.bool(0.25) ? null : pickValue(rng, pool, filterColType);
   row[nullFilterCol] = rng.bool(0.55)
     ? null
-    : pool.useTimestamptz && !pool.useSqliteDialect
-      ? pickValue(rng, pool, "timestamptz")
-      : pickValue(rng, pool, "string");
+    : pool.mappedTimestamptzUnit
+      ? pickEpochCell(rng, pool)
+      : pool.useTimestamptz && !pool.useSqliteDialect
+        ? pickValue(rng, pool, "timestamptz")
+        : pickValue(rng, pool, "string");
   return row;
 }
 
@@ -1140,9 +1261,10 @@ function buildWhereClause(
   extraFilterCol: string,
   nullFilterCol: string,
   filterColType: "bool" | "int" | "string",
+  forceNullFilter = false,
 ): WhereAst | undefined {
   const mode = rng.int(0, 5);
-  if (mode === 0) return undefined;
+  if (mode === 0) return forceNullFilter ? { kind: "is_null", column: nullFilterCol } : undefined;
   const cmpOp: ComparisonOp = rng.pick(EQ_OPS);
   const cmpClause: WhereAst = {
     kind: "cmp",
@@ -1153,21 +1275,31 @@ function buildWhereClause(
   const isNullClause: WhereAst = { kind: "is_null", column: nullFilterCol };
   const isNotNullClause: WhereAst = { kind: "is_not_null", column: extraFilterCol };
 
+  let clause: WhereAst;
   switch (mode) {
     case 1:
-      return isNullClause;
+      clause = isNullClause;
+      break;
     case 2:
-      return cmpClause;
+      clause = cmpClause;
+      break;
     case 3:
-      return { kind: "and", items: [isNullClause, cmpClause] };
+      clause = { kind: "and", items: [isNullClause, cmpClause] };
+      break;
     case 4:
-      return {
+      clause = {
         kind: "or",
         items: [isNullClause, { kind: "and", items: [isNotNullClause, cmpClause] }],
       };
+      break;
     default:
-      return { kind: "or", items: [cmpClause, { kind: "is_null", column: extraFilterCol }] };
+      clause = { kind: "or", items: [cmpClause, { kind: "is_null", column: extraFilterCol }] };
   }
+  // Nullable deleted_at timestamptz columns must be reachable through a null filter.
+  if (forceNullFilter && !(mode === 1 || mode === 3 || mode === 4)) {
+    clause = { kind: "and", items: [isNullClause, clause] };
+  }
+  return clause;
 }
 
 function buildRequests(

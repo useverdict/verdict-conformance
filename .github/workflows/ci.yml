@@ -37,7 +37,7 @@ jobs:
           retention-days: 1
 
   node:
-    name: Level 1 Multi-Engine Conformance
+    name: Multi-Engine Conformance
     needs: lean
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -78,9 +78,11 @@ jobs:
         with:
           go-version-file: runners/go/go.mod
           cache-dependency-path: runners/go/go.sum
+      - run: CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .
+        working-directory: runners/go
       - run: pnpm check
       - run: CGO_ENABLED=0 go test ./...
         working-directory: runners/go
-      - run: CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .
-        working-directory: runners/go
       - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2
+      - run: pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2
+      - run: pnpm fuzz:negative --seeds 100

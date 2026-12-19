@@ -1,0 +1,4 @@
+{
+  "id": "untyped-table-arg-panic",
+  "policyVd": "@database(\"postgres\")\n@table(\"tbl_neg_probe\", c0: \"text\") declare neg_probe(foo);"
+}

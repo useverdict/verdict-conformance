@@ -11,6 +11,8 @@
     "typecheck": "pnpm -r --workspace-concurrency=1 --if-present run typecheck",
     "test": "pnpm -r --workspace-concurrency=1 --if-present run test",
     "fuzz:level1": "tsx harness/fuzzer/src/cli.ts --multi-engine",
+    "fuzz:level2": "tsx harness/fuzzer/src/cli.ts --level2",
+    "fuzz:negative": "tsx harness/fuzzer/src/cli.ts --negative",
     "fuzz:triad": "tsx harness/fuzzer/src/cli.ts",
     "check": "pnpm format:check && pnpm lint && pnpm build && pnpm typecheck && pnpm test"
   },

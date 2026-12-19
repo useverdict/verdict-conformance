@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
+import type { PolicyFactSource } from "@useverdict/language";
 import type {
   BundleOperation,
   GroundValue,
@@ -146,7 +147,14 @@ export class PostgresMappedWorker {
       const opResults: { id: string; result: OperationResult }[] = [];
       for (const operation of request.operations) {
         try {
-          const result = await evaluateOperation(client, conn, operation, evalOpts, reqOpts);
+          const result = await evaluateOperation(
+            client,
+            conn,
+            sources,
+            operation,
+            evalOpts,
+            reqOpts,
+          );
           opResults.push({ id: operation.id, result });
         } catch (error) {
           const code = error instanceof Error && "code" in error ? ` [${error.code}]` : "";
@@ -204,6 +212,7 @@ export async function evaluateWithPostgresMapped(
 async function evaluateOperation(
   client: PostgresMappedClient,
   conn: pg.Client,
+  sources: readonly PolicyFactSource<"postgres">[],
   operation: BundleOperation,
   evalOpts: ReturnType<typeof buildEvaluationOptions>,
   reqOpts: ReturnType<typeof buildEvaluationOptions> & { conn: pg.Client },
@@ -261,7 +270,7 @@ async function evaluateOperation(
 
       const matched: GroundValue[] = [];
       for (const [typeName, group] of byType) {
-        const physicalType = postgresHostPhysicalType(typeName);
+        const physicalType = postgresHostPhysicalType(typeName, sources);
         const valueCast = physicalType === "text" ? '::text COLLATE "C"' : `::${physicalType}`;
         const valueParams = group.map(encodePgScalarParam);
         const valuesSql = valueParams.map((_, idx) => `($${idx + 1}${valueCast})`).join(", ");
@@ -291,7 +300,7 @@ async function evaluateOperation(
     }
 
     case "sql.enumerate": {
-      const physicalType = postgresHostPhysicalType(operation.resourceType);
+      const physicalType = postgresHostPhysicalType(operation.resourceType, sources);
       const fragment = client.sql.enumerate(
         groundValueToTerm(operation.actor),
         operation.action,
@@ -352,7 +361,32 @@ function postgresColumnDdl(sqlType: string): string {
   }
 }
 
-function postgresHostPhysicalType(typeName: string): PostgresPhysicalType {
+/**
+ * Select the host PostgreSQL physical type matching the mapped `@table` columns for `typeName`.
+ * `@useverdict/postgres` requires `options.physicalType` to appear in the mapped column types for
+ * that logical type whenever at least one column is mapped (e.g. `"uuid"` for UUID-only entities
+ * or `"integer"` for integer-only scalar columns).
+ */
+function postgresHostPhysicalType(
+  typeName: string,
+  sources: readonly PolicyFactSource<"postgres">[],
+): PostgresPhysicalType {
+  const mapped = new Set<PostgresPhysicalType>();
+  for (const source of sources) {
+    for (const term of source.terms) {
+      if (matchesLogicalType(term.type, typeName)) {
+        mapped.add(term.physicalType);
+      }
+    }
+  }
+  if (mapped.size === 1) {
+    return [...mapped][0]!;
+  }
+  if (mapped.size > 1) {
+    if (typeName === "int" && mapped.has("bigint")) return "bigint";
+    if (mapped.has("text")) return "text";
+    return [...mapped][0]!;
+  }
   switch (typeName) {
     case "int":
       return "bigint";
@@ -362,6 +396,19 @@ function postgresHostPhysicalType(typeName: string): PostgresPhysicalType {
     default:
       return "text";
   }
+}
+
+function matchesLogicalType(
+  termType: PolicyFactSource<"postgres">["terms"][number]["type"],
+  typeName: string,
+): boolean {
+  if (termType.kind === "identity") {
+    return termType.type === typeName;
+  }
+  if (typeName === "int") return termType.valueType === "number";
+  if (typeName === "bool" || typeName === "boolean") return termType.valueType === "boolean";
+  if (typeName === "string") return termType.valueType === "string";
+  return false;
 }
 
 function encodePgPhysicalCell(

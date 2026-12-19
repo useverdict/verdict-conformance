@@ -1,17 +1,43 @@
 #!/usr/bin/env node
 import { runLevel1Campaign } from "./level1.js";
+import { runLevel2Campaign } from "./level2.js";
+import type { Level2CampaignSummary } from "./level2.js";
+import { runNegativeCampaign } from "./negative.js";
 import { runTriadCampaign } from "./coordinator.js";
 
-function parseArgs(argv: string[]) {
+type CliConfig = {
+  seeds: number;
+  level: "both" | "deductive" | "physical-sql";
+  workers?: number;
+  batchSize?: number;
+  /** Explicit `--seed-prefix`; each mode resolves its own default when omitted. */
+  seedPrefix?: string;
+  json: boolean;
+  multiEngine: boolean;
+  level2: boolean;
+  negative: boolean;
+  strict: boolean;
+  aotSeeds?: number;
+  pgSeeds?: number;
+  sqliteSeeds?: number;
+  timeoutMs?: number;
+};
+
+function parseArgs(argv: string[]): CliConfig {
   let seeds = 200;
   let level: "both" | "deductive" | "physical-sql" = "both";
   let workers: number | undefined;
   let batchSize: number | undefined;
-  let seedPrefix = "triad";
+  let seedPrefix: string | undefined;
   let json = false;
   let multiEngine = false;
+  let level2 = false;
+  let negative = false;
   let strict = false;
   let aotSeeds: number | undefined;
+  let pgSeeds: number | undefined;
+  let sqliteSeeds: number | undefined;
+  let timeoutMs: number | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -31,15 +57,25 @@ function parseArgs(argv: string[]) {
       seedPrefix = argv[++i]!;
     } else if (arg === "--multi-engine") {
       multiEngine = true;
+    } else if (arg === "--level2") {
+      level2 = true;
+    } else if (arg === "--negative") {
+      negative = true;
     } else if (arg === "--strict") {
       strict = true;
     } else if (arg === "--aot-seeds" && argv[i + 1]) {
-      aotSeeds = Number(argv[++i]);
+      aotSeeds = Number.parseInt(argv[++i]!, 10);
+    } else if (arg === "--pg-seeds" && argv[i + 1]) {
+      pgSeeds = Number.parseInt(argv[++i]!, 10);
+    } else if (arg === "--sqlite-seeds" && argv[i + 1]) {
+      sqliteSeeds = Number.parseInt(argv[++i]!, 10);
+    } else if (arg === "--timeout-ms" && argv[i + 1]) {
+      timeoutMs = Number.parseInt(argv[++i]!, 10);
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: verdict-conformance-fuzzer [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--aot-seeds N] [--strict]",
+        "Usage: verdict-conformance-fuzzer [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--level2 [--pg-seeds N] [--sqlite-seeds N] [--aot-seeds N]] [--negative [--seeds N] [--timeout-ms N]] [--strict]",
       );
       process.exit(0);
     } else {
@@ -51,33 +87,94 @@ function parseArgs(argv: string[]) {
     throw new Error(`--seeds must be a positive integer, got ${seeds}`);
   }
 
-  const level1Count =
-    level === "deductive" ? seeds : level === "physical-sql" ? 0 : Math.ceil(seeds / 2);
-  const level2Count =
-    level === "physical-sql" ? seeds : level === "deductive" ? 0 : Math.floor(seeds / 2);
-
   return {
-    level1Count,
-    level2Count,
+    seeds,
+    level,
     workers,
     batchSize,
     seedPrefix,
     json,
     multiEngine,
+    level2,
+    negative,
     strict,
     aotSeeds,
-    seeds,
+    pgSeeds,
+    sqliteSeeds,
+    timeoutMs,
   };
+}
+
+function printScorecard(summary: Level2CampaignSummary): void {
+  const rows = Object.entries(summary.scores);
+  const width = Math.max(...rows.map(([engine]) => engine.length));
+  for (const [engine, score] of rows) {
+    const signatures = Object.entries(score.signatures)
+      .map(([signature, count]) => `${signature}: ${count}`)
+      .join(", ");
+    const skips = Object.entries(score.skipReasons)
+      .map(([reason, count]) => `${reason} (${count})`)
+      .join(", ");
+    console.log(
+      `${engine.padEnd(width)}  passed=${score.passed} failed=${score.failed} skipped=${score.skipped} (${(score.elapsedMs / 1000).toFixed(1)}s)` +
+        (signatures ? `\n${" ".repeat(width)}  signatures: ${signatures}` : "") +
+        (skips ? `\n${" ".repeat(width)}  skips: ${skips}` : ""),
+    );
+  }
 }
 
 async function main(): Promise<void> {
   const config = parseArgs(process.argv.slice(2));
+  if (config.negative) {
+    const summary = await runNegativeCampaign({
+      seeds: config.seeds,
+      seedPrefix: config.seedPrefix ?? "neg",
+      timeoutMs: config.timeoutMs,
+      strict: config.strict,
+    });
+    if (config.json) {
+      console.log(JSON.stringify(summary, null, 2));
+    } else {
+      for (const [engine, score] of Object.entries(summary.scores)) {
+        const signatures = Object.entries(score.signatures)
+          .map(([signature, count]) => `${signature}: ${count}`)
+          .join(", ");
+        console.log(
+          `${engine}: ${score.passed} passed, ${score.failed} failed (${(summary.elapsedMs / 1000).toFixed(1)}s)` +
+            (signatures ? ` — ${signatures}` : ""),
+        );
+      }
+    }
+    process.exitCode = summary.fatal ? 1 : 0;
+    return;
+  }
+  if (config.level2) {
+    const summary = await runLevel2Campaign({
+      pgSeeds: config.pgSeeds,
+      sqliteSeeds: config.sqliteSeeds,
+      aotSeeds: config.aotSeeds,
+      workers: config.workers,
+      batchSize: config.batchSize,
+      seedPrefix: config.seedPrefix ?? "level2",
+      strict: config.strict,
+    });
+    if (config.json) {
+      console.log(JSON.stringify(summary, null, 2));
+    } else {
+      console.log(
+        `Level 2 complete: ${summary.pgRequested} PG + ${summary.sqliteRequested} SQLite + ${summary.aotRequested} AOT seeds, ${summary.completed} executed in ${(summary.elapsedMs / 1000).toFixed(1)}s.`,
+      );
+      printScorecard(summary);
+    }
+    process.exitCode = summary.fatal ? 1 : 0;
+    return;
+  }
   if (config.multiEngine) {
     const summary = await runLevel1Campaign({
       seeds: config.seeds,
       workers: config.workers,
       batchSize: config.batchSize,
-      seedPrefix: config.seedPrefix === "triad" ? "level1" : config.seedPrefix,
+      seedPrefix: config.seedPrefix ?? "level1",
       strict: config.strict,
       aotSeeds: config.aotSeeds,
     });
@@ -88,11 +185,21 @@ async function main(): Promise<void> {
   let lastLogged = 0;
 
   const summary = await runTriadCampaign({
-    level1Count: config.level1Count,
-    level2Count: config.level2Count,
+    level1Count:
+      config.level === "deductive"
+        ? config.seeds
+        : config.level === "physical-sql"
+          ? 0
+          : Math.ceil(config.seeds / 2),
+    level2Count:
+      config.level === "physical-sql"
+        ? config.seeds
+        : config.level === "deductive"
+          ? 0
+          : Math.floor(config.seeds / 2),
     workers: config.workers,
     batchSize: config.batchSize,
-    seedPrefix: config.seedPrefix,
+    seedPrefix: config.seedPrefix ?? "triad",
     onProgress: config.json
       ? undefined
       : ({ completed, total, elapsedMs }) => {

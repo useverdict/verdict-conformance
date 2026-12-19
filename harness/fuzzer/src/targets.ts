@@ -10,11 +10,47 @@ export const tsCli = resolve(workspaceRoot, "runners/ts/dist/cli.js");
 
 export type SdkTarget = "go-dynamic" | "sqlite-split" | "postgres-1to1";
 
+/** Level 2 SDK subprocess targets: `verdict-go` adapters, `sqlgen.InlineSQL`, and TS mapped backends. */
+export type Level2SdkTarget =
+  | "go-pgx"
+  | "go-stdsql"
+  | "go-sqlgen-inline"
+  | "postgres-mapped"
+  | "sqlite-mapped";
+
 /** Each worker owns its PostgreSQL connection and scratch schema for the campaign. */
 export function createTarget(target: SdkTarget): LeanSpecWorker {
   return target === "go-dynamic"
     ? new LeanSpecWorker(goBinary, ["--stdio"], target)
     : new LeanSpecWorker(process.execPath, [tsCli, "--stdio", "--backend", target], target);
+}
+
+/** Spawn one persistent Level 2 SDK worker (Go adapters, sqlgen inline, or TS mapped backend). */
+export function createLevel2Target(target: Level2SdkTarget): LeanSpecWorker {
+  switch (target) {
+    case "go-pgx":
+      return new LeanSpecWorker(goBinary, ["--stdio", "--adapter", "pgx"], target);
+    case "go-stdsql":
+      return new LeanSpecWorker(goBinary, ["--stdio", "--adapter", "stdsql"], target);
+    case "go-sqlgen-inline":
+      return new LeanSpecWorker(
+        goBinary,
+        ["--stdio", "--adapter", "pgx", "--sqlgen-inline"],
+        target,
+      );
+    case "postgres-mapped":
+      return new LeanSpecWorker(
+        process.execPath,
+        [tsCli, "--stdio", "--backend", "postgres-mapped"],
+        target,
+      );
+    case "sqlite-mapped":
+      return new LeanSpecWorker(
+        process.execPath,
+        [tsCli, "--stdio", "--backend", "sqlite-mapped"],
+        target,
+      );
+  }
 }
 
 /** Preserve worker error codes so capability and execution failures are distinguishable. */
@@ -33,9 +69,12 @@ export async function evaluateTarget(
 export type AotResult = { mode: "specialized" | "shared"; responses: WorkerResponse[] };
 
 /** Compile a batch of policies once in each AOT mode and execute their sequential requests. */
-export async function evaluateAotBatch(bundles: SemanticBundle[]): Promise<AotResult[]> {
+export async function evaluateAotBatch(
+  bundles: SemanticBundle[],
+  driver: "pgx" | "stdsql" = "pgx",
+): Promise<AotResult[]> {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(goBinary, ["--aot-batch", "--aot-mode", "both"], {
+    const child = spawn(goBinary, ["--aot-batch", "--aot-mode", "both", "--aot-driver", driver], {
       cwd: resolve(workspaceRoot, "runners/go"),
       stdio: ["pipe", "pipe", "pipe"],
     });

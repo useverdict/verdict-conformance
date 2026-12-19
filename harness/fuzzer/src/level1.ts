@@ -394,7 +394,12 @@ export function assessLevel1Result(
   return { signature: "result-mismatch", detail: detail ?? intra!, known: false };
 }
 
-function isOuterColumnInitPlanRegression(
+/**
+ * Detect the correlated `sql.exists` PostgreSQL InitPlan caching regression on any engine
+ * (shared by the Level 1 and Level 2 campaigns): stale outer-column results cached from the
+ * first candidate row.
+ */
+export function isOuterColumnInitPlanRegression(
   bundle: SemanticBundle,
   expected: RequestResult[],
   actual: RequestResult[],
@@ -488,7 +493,11 @@ function isOuterColumnInitPlanRegression(
   );
 }
 
-function isBigintComparison(
+/**
+ * Detect the SQLite bigint-as-TEXT comparison regression on any engine (shared by the
+ * Level 1 and Level 2 campaigns): integer expressions ordered below TEXT parameters.
+ */
+export function isBigintComparison(
   bundle: SemanticBundle,
   expected: RequestResult[],
   actual: RequestResult[],

@@ -11,6 +11,7 @@ import {
   Postgres1to1Worker,
   PostgresMappedWorker,
   evaluateNegativeVd,
+  evaluateWithPostgresMapped,
   evaluateWithSqliteMapped,
   evaluateWithSqliteSplit,
   isLevel1SupportedByTs,
@@ -501,6 +502,107 @@ describe("verdict-conformance-ts-worker", () => {
       expect(diff, `seed=${seed}`).toBeNull();
     }
   }, 120_000);
+
+  it("resolves single-storage uuid physicalType for sql.exists and sql.enumerate on postgres-mapped", async () => {
+    const runPg = await isPostgresAvailable();
+    if (!runPg) return;
+
+    const uid = "11111111-1111-4111-8111-111111111111";
+    const docId = "22222222-2222-4222-8222-222222222222";
+    const bundle: SemanticBundle = {
+      version: 1,
+      seed: "pg-mapped-uuid-only",
+      level: "physical-sql",
+      capabilities: ["core-deductive", "core-mapped-pg"],
+      declarations: {
+        entities: ["User", "Document"],
+        predicates: [{ name: "direct", argTypes: ["User", "Document"], kind: "fact" }],
+        globals: [],
+        tables: [
+          {
+            predicate: "direct",
+            tableName: "tbl_direct_0",
+            columns: [
+              { column: "c0", termType: "User" },
+              { column: "c1", termType: "Document" },
+            ],
+          },
+        ],
+      },
+      rules: {
+        helpers: [],
+        allows: [
+          {
+            id: "ra_0",
+            head: {
+              predicate: "allow",
+              terms: [
+                { kind: "var", name: "u0", typeName: "User" },
+                { kind: "const", value: { kind: "string", value: "read" } },
+                { kind: "var", name: "d0", typeName: "Document" },
+              ],
+            },
+            body: {
+              kind: "atom",
+              predicate: "direct",
+              terms: [
+                { kind: "var", name: "u0", typeName: "User" },
+                { kind: "var", name: "d0", typeName: "Document" },
+              ],
+            },
+          },
+        ],
+        denies: [],
+      },
+      renderedPolicyVd:
+        '@database("postgres")\n\n@table("tbl_direct_0", c0: "varchar", c1: "uuid") declare direct(User, Document);\n\nra_0: allow(u0, "read", d0) if direct(u0, d0);\n',
+      groundFacts: [],
+      physicalTables: [
+        {
+          tableName: "tbl_direct_0",
+          columns: [
+            { name: "c0", sqlType: "varchar", nullable: true },
+            { name: "c1", sqlType: "uuid", nullable: true },
+          ],
+          rows: [
+            {
+              c0: { kind: "identity", entityType: "User", id: uid },
+              c1: { kind: "identity", entityType: "Document", id: docId },
+            },
+          ],
+        },
+      ],
+      requests: [
+        {
+          id: "req_0",
+          runtimeBindings: {},
+          contextFacts: [],
+          operations: [
+            {
+              id: "sqle_0",
+              kind: "sql.exists",
+              correlated: false,
+              actor: { kind: "identity", entityType: "User", id: uid },
+              action: "read",
+              candidateDomain: [{ kind: "identity", entityType: "Document", id: docId }],
+            },
+            {
+              id: "sqlen_0",
+              kind: "sql.enumerate",
+              actor: { kind: "identity", entityType: "User", id: uid },
+              action: "read",
+              resourceType: "Document",
+              candidateDomain: [{ kind: "identity", entityType: "Document", id: docId }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const expected = evaluateBundle(bundle);
+    const actual = await evaluateWithPostgresMapped(bundle);
+    expect(diffRequestResults("oracle", expected, "postgres-mapped", actual)).toBeNull();
+  }, 30_000);
 
   it("handles persistent NDJSON --stdio protocol and clean teardown on Level 2 backends", async () => {
     const pgBundle = collectEligibleLevel2Bundles("postgres-mapped", 2, "l2-probe");
