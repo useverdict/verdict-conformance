@@ -1,0 +1,31 @@
+{
+  "name": "verdict-conformance-ts-worker",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "bin": {
+    "verdict-conformance-ts-worker": "./dist/cli.js"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@useverdict/engine": "0.3.0-alpha.0",
+    "@useverdict/language": "0.3.0-alpha.0",
+    "@useverdict/oracle": "workspace:*",
+    "@useverdict/postgres": "0.3.0-alpha.0",
+    "@useverdict/values": "0.1.0",
+    "@useverdict/verdict": "0.3.0-alpha.0",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.15.5",
+    "verdict-conformance-fuzzer": "workspace:*"
+  }
+}
