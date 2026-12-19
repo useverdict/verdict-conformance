@@ -1,0 +1,10 @@
+name = "verdict-spec"
+version = "0.1.0"
+defaultTargets = ["VerdictSpec", "verdict-spec"]
+
+[[lean_lib]]
+name = "VerdictSpec"
+
+[[lean_exe]]
+name = "verdict-spec"
+root = "Main"
