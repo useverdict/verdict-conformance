@@ -110,7 +110,10 @@ describe("verdict-conformance-ts-worker", () => {
 
     let tsBundle: SemanticBundle | undefined;
     let zeroArityBundle: SemanticBundle | undefined;
-    let undefPredBundle: SemanticBundle | undefined;
+    const undefPredBundle = structuredClone(eligible);
+    undefPredBundle.rules.helpers = undefPredBundle.rules.helpers.filter(
+      (rule) => rule.head.predicate !== "link",
+    );
     for (let i = 0; i < 300 && (!tsBundle || !zeroArityBundle || !undefPredBundle); i++) {
       const candidate = generateBundle({ seed: `cap-probe-${i}`, level: "deductive" });
       if (!tsBundle && candidate.capabilities.includes("timestamptz")) {
@@ -122,12 +125,6 @@ describe("verdict-conformance-ts-worker", () => {
         candidate.declarations.predicates.some((p) => p.argTypes.length === 0)
       ) {
         zeroArityBundle = candidate;
-      }
-      if (!undefPredBundle) {
-        const res = isLevel1SupportedByTs(candidate);
-        if (!res.supported && res.reason?.includes("undefined:")) {
-          undefPredBundle = candidate;
-        }
       }
     }
     expect(tsBundle).toBeDefined();

@@ -1,0 +1,449 @@
+{
+  "version": 1,
+  "seed": "level1-8",
+  "level": "deductive",
+  "capabilities": ["core-deductive", "sql-inline"],
+  "declarations": {
+    "entities": ["User", "Document"],
+    "predicates": [
+      {
+        "name": "edge",
+        "argTypes": ["User", "User"],
+        "kind": "fact"
+      },
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      },
+      {
+        "name": "attr",
+        "argTypes": ["Document", "string"],
+        "kind": "fact"
+      },
+      {
+        "name": "parent",
+        "argTypes": ["Document", "Document"],
+        "kind": "fact"
+      },
+      {
+        "name": "reach",
+        "argTypes": ["User", "User"],
+        "kind": "derived"
+      },
+      {
+        "name": "link",
+        "argTypes": ["User", "Document"],
+        "kind": "derived"
+      },
+      {
+        "name": "reach2",
+        "argTypes": ["User", "User"],
+        "kind": "derived"
+      }
+    ],
+    "globals": [
+      {
+        "name": "g_0",
+        "typeName": "string"
+      }
+    ],
+    "tables": []
+  },
+  "rules": {
+    "helpers": [
+      {
+        "id": "rh_1",
+        "head": {
+          "predicate": "reach",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "u2",
+              "typeName": "User"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "reach",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "u1",
+                  "typeName": "User"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "edge",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u1",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "u2",
+                  "typeName": "User"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "rh_4",
+        "head": {
+          "predicate": "reach2",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "u1",
+              "typeName": "User"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "reach",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "u1",
+              "typeName": "User"
+            }
+          ]
+        }
+      },
+      {
+        "id": "rh_5",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d1",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "parent",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "d1",
+                  "typeName": "Document"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "rh_6",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "attr",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "s0",
+                  "typeName": "string"
+                }
+              ]
+            },
+            {
+              "kind": "cmp",
+              "op": "eq",
+              "left": {
+                "kind": "var",
+                "name": "s0",
+                "typeName": "string"
+              },
+              "right": {
+                "kind": "global",
+                "name": "g_0",
+                "typeName": "string"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "allows": [
+      {
+        "id": "ra_7",
+        "head": {
+          "predicate": "allow",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "read"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      },
+      {
+        "id": "ra_8",
+        "head": {
+          "predicate": "allow",
+          "terms": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "café"
+              }
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "write"
+              }
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "same"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "denies": [
+      {
+        "id": "rd_9",
+        "head": {
+          "predicate": "deny",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "write"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "reach2",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "u1",
+                  "typeName": "User"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u1",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "renderedPolicyVd": "declare $g_0: string;\n\ndeclare edge(User, User);\ndeclare direct(User, Document);\ndeclare attr(Document, string);\ndeclare parent(Document, Document);\n\nrh_1: reach(u0, u2) if reach(u0, u1) and edge(u1, u2);\nrh_4: reach2(u0, u1) if reach(u0, u1);\nrh_5: link(u0, d1) if direct(u0, d0) and parent(d0, d1);\nrh_6: link(u0, d0) if direct(u0, d0) and attr(d0, s0) and s0 = $g_0;\nra_7: allow(u0, \"read\", d0) if link(u0, d0);\nra_8: allow(User:\"café\", \"write\", Document:\"same\");\nrd_9: deny(u0, \"write\", d0) if reach2(u0, u1) and direct(u1, d0);\n",
+  "groundFacts": [],
+  "physicalTables": [],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {
+        "g_0": {
+          "kind": "string",
+          "value": "write"
+        }
+      },
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "sqle_4",
+          "kind": "sql.exists",
+          "correlated": false,
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "café"
+          },
+          "action": "write",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "same"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "c"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

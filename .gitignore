@@ -9,3 +9,5 @@ lean/**/.lake/
 lean/**/build/
 *.facts
 .tmp/
+
+runners/go/bin/

@@ -21,6 +21,12 @@ export type GeneratorOptions = {
   level: "deductive" | "physical-sql";
   /** Allow stratified negation of lower-stratum derived predicates (default: false). */
   allowDerivedNegation?: boolean;
+  /** Enable timestamp values and declarations (default: true). */
+  allowTimestamptz?: boolean;
+  /** Enable multiple mutually recursive predicates (default: true). */
+  allowMutualRecursion?: boolean;
+  /** Enable zero-argument fact predicates (default: true). */
+  allowNullaryPredicates?: boolean;
   /** Target minimum rule/row counts for stress or shrinker fixtures. */
   sizeProfile?: "compact" | "large";
 };
@@ -111,7 +117,7 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
   const large = options.sizeProfile === "large";
   const allowDerivedNegation = options.allowDerivedNegation ?? false;
 
-  const useTimestamptz = rng.bool(0.45);
+  const useTimestamptz = rng.bool(0.45) && options.allowTimestamptz !== false;
   const useInt64Full = rng.bool(0.6);
   const useSqliteDialect = options.level === "physical-sql" && rng.bool(0.35);
   const useUuidIds = !useSqliteDialect && rng.bool(0.45);
@@ -132,7 +138,13 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
     large,
   );
   const globals = buildGlobals(rng, pool);
-  const predicates = buildPredicates(rng, pool, options.level, large);
+  const predicates = buildPredicates(
+    rng,
+    pool,
+    options.level,
+    large,
+    options.allowNullaryPredicates !== false,
+  );
 
   const ruleCounter = { value: 0 };
   const nextRuleId = (prefix: string) => `${prefix}${ruleCounter.value++}`;
@@ -140,6 +152,7 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
   const helpers = buildHelperRules(rng, pool, predicates, globals, nextRuleId, {
     allowDerivedNegation,
     large,
+    allowMutualRecursion: options.allowMutualRecursion !== false,
   });
   const allows = buildAuthRules(
     rng,
@@ -352,6 +365,7 @@ function buildPredicates(
   pool: DomainPool,
   level: "deductive" | "physical-sql",
   large: boolean,
+  allowNullaryPredicates: boolean,
 ): PredicateInfo[] {
   const preds: PredicateInfo[] = [
     // Primary graph relation for linear/mutual/cross-SCC recursion and self-joins.
@@ -404,7 +418,7 @@ function buildPredicates(
     });
   }
 
-  if (level === "deductive" && rng.bool(0.2)) {
+  if (level === "deductive" && rng.bool(0.2) && allowNullaryPredicates) {
     preds.push({
       name: "gate",
       argTypes: [],
@@ -491,7 +505,7 @@ function buildHelperRules(
   predicates: PredicateInfo[],
   globals: SemanticBundle["declarations"]["globals"],
   nextRuleId: (prefix: string) => string,
-  opts: { allowDerivedNegation: boolean; large: boolean },
+  opts: { allowDerivedNegation: boolean; large: boolean; allowMutualRecursion: boolean },
 ): RuleAst[] {
   const rules: RuleAst[] = [];
   const u0 = v("u0", pool.actorType);
@@ -503,11 +517,12 @@ function buildHelperRules(
   const globalOfType = (typeName: string) => globals.find((gl) => gl.typeName === typeName);
 
   // 1. Single-predicate linear recursion (reach)
-  const recursionMode = rng.weighted([
+  const sampledMode = rng.weighted([
     [35, "linear"],
     [35, "mutual"],
     [30, "both"],
   ]);
+  const recursionMode = opts.allowMutualRecursion ? sampledMode : "linear";
 
   if (recursionMode === "linear" || recursionMode === "both") {
     rules.push({
@@ -555,6 +570,17 @@ function buildHelperRules(
         terms: [c(pickValue(rng, pool, pool.actorType)), c(pickValue(rng, pool, pool.actorType))],
       },
     });
+  }
+
+  // Define nonrecursive helpers when mutual recursion is disabled or not sampled.
+  for (const predicate of ["mut_a", "mut_b"]) {
+    if (!rules.some((rule) => rule.head.predicate === predicate)) {
+      rules.push({
+        id: nextRuleId("rh_"),
+        head: { predicate, terms: [u0, u1] },
+        body: atom("edge", [u0, u1]),
+      });
+    }
   }
 
   // 3. Chained cross-SCC recursion (stratum 2: reach2 depends on stratum 1 reach/mut_a + stratified not)

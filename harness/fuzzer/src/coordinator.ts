@@ -30,6 +30,15 @@ export function resolveLeanSpecBinary(explicitPath?: string): string {
   );
 }
 
+export class WorkerFailure extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 /**
  * Persistent NDJSON stdio client for one `verdict-spec --stdio` subprocess.
  */
@@ -43,8 +52,8 @@ export class LeanSpecWorker {
   private stderr = "";
   private closed = false;
 
-  constructor(executable: string) {
-    this.child = spawn(executable, ["--stdio"], {
+  constructor(executable: string, args = ["--stdio"], label = "verdict-spec") {
+    this.child = spawn(executable, args, {
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stderr.on("data", (chunk: Buffer) => {
@@ -57,7 +66,7 @@ export class LeanSpecWorker {
       try {
         response = JSON.parse(line) as WorkerResponse;
       } catch (error) {
-        this.failAll(new Error(`Invalid JSON from verdict-spec: ${String(error)}`));
+        this.failAll(new Error(`Invalid JSON from ${label}: ${String(error)}`));
         return;
       }
       const entry = this.pending.get(response.id);
@@ -66,7 +75,7 @@ export class LeanSpecWorker {
       if (response.ok) {
         entry.resolve(response.requests);
       } else {
-        entry.reject(new Error(`verdict-spec ${response.error.code}: ${response.error.message}`));
+        entry.reject(new WorkerFailure(response.error.code, response.error.message));
       }
     });
     this.child.on("error", (error) => this.failAll(error));
@@ -74,7 +83,7 @@ export class LeanSpecWorker {
       if (!this.closed && this.pending.size > 0) {
         this.failAll(
           new Error(
-            `verdict-spec exited unexpectedly (code=${code}, signal=${signal}): ${this.stderr.trim()}`,
+            `${label} exited unexpectedly (code=${code}, signal=${signal}): ${this.stderr.trim()}`,
           ),
         );
       }

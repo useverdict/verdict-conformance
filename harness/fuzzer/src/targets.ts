@@ -1,0 +1,78 @@
+import { spawn } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
+import { LeanSpecWorker, WorkerFailure } from "./coordinator.js";
+
+export const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+export const goBinary = resolve(workspaceRoot, "runners/go/bin/verdict-go-worker");
+export const tsCli = resolve(workspaceRoot, "runners/ts/dist/cli.js");
+
+export type SdkTarget = "go-dynamic" | "sqlite-split" | "postgres-1to1";
+
+/** Each worker owns its PostgreSQL connection and scratch schema for the campaign. */
+export function createTarget(target: SdkTarget): LeanSpecWorker {
+  return target === "go-dynamic"
+    ? new LeanSpecWorker(goBinary, ["--stdio"], target)
+    : new LeanSpecWorker(process.execPath, [tsCli, "--stdio", "--backend", target], target);
+}
+
+/** Preserve worker error codes so capability and execution failures are distinguishable. */
+export async function evaluateTarget(
+  worker: LeanSpecWorker,
+  bundle: SemanticBundle,
+): Promise<WorkerResponse> {
+  try {
+    return { id: bundle.seed, ok: true, requests: await worker.evaluate(bundle) };
+  } catch (error) {
+    if (!(error instanceof WorkerFailure)) throw error;
+    return { id: bundle.seed, ok: false, error: { code: error.code, message: error.message } };
+  }
+}
+
+export type AotResult = { mode: "specialized" | "shared"; responses: WorkerResponse[] };
+
+/** Compile a batch of policies once in each AOT mode and execute their sequential requests. */
+export async function evaluateAotBatch(bundles: SemanticBundle[]): Promise<AotResult[]> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(goBinary, ["--aot-batch", "--aot-mode", "both"], {
+      cwd: resolve(workspaceRoot, "runners/go"),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.stdin.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`AOT batch exited ${code}: ${stderr}`));
+      try {
+        const results = JSON.parse(stdout) as AotResult[];
+        if (
+          results.length !== 2 ||
+          !results.some((r) => r.mode === "specialized") ||
+          !results.some((r) => r.mode === "shared")
+        )
+          throw new Error("Missing AOT mode");
+        for (const result of results) {
+          if (
+            result.responses.length !== bundles.length ||
+            result.responses.some((r, i) => r.id !== bundles[i]!.seed)
+          )
+            throw new Error(`Invalid AOT responses for ${result.mode}`);
+        }
+        resolvePromise(results);
+      } catch (error) {
+        reject(error);
+      }
+    });
+    child.stdin.end(
+      bundles.map((bundle) => JSON.stringify({ id: bundle.seed, bundle })).join("\n") + "\n",
+    );
+  });
+}

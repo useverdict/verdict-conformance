@@ -132,6 +132,12 @@ test("generates deterministic, schema-valid Level 1 and Level 2 bundles satisfyi
       first.declarations.predicates.filter((p) => p.kind === "derived").map((p) => p.name),
     );
     const allRules = [...first.rules.helpers, ...first.rules.allows, ...first.rules.denies];
+    for (const name of derivedNames) {
+      expect(
+        allRules.some((rule) => rule.head.predicate === name),
+        name,
+      ).toBe(true);
+    }
     for (const rule of allRules) {
       for (const cond of collectConditions(rule.body)) {
         if (cond.kind === "not") {

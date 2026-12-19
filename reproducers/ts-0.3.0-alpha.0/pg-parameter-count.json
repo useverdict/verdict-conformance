@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "seed": "level1-9",
+  "level": "deductive",
+  "capabilities": ["core-deductive", "sql-inline", "correlated", "int64-full"],
+  "declarations": {
+    "entities": ["User", "Document", "Team"],
+    "predicates": [
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      },
+      {
+        "name": "attr",
+        "argTypes": ["Document", "string"],
+        "kind": "fact"
+      },
+      {
+        "name": "link",
+        "argTypes": ["User", "Document"],
+        "kind": "derived"
+      }
+    ],
+    "globals": [],
+    "tables": []
+  },
+  "rules": {
+    "helpers": [
+      {
+        "id": "rh_7",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "attr",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "s0",
+                  "typeName": "string"
+                }
+              ]
+            },
+            {
+              "kind": "cmp",
+              "op": "lt",
+              "left": {
+                "kind": "var",
+                "name": "s0",
+                "typeName": "string"
+              },
+              "right": {
+                "kind": "const",
+                "value": {
+                  "kind": "string",
+                  "value": "back\\slash"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "allows": [
+      {
+        "id": "ra_8",
+        "head": {
+          "predicate": "allow",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "delete"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      },
+      {
+        "id": "ra_10",
+        "head": {
+          "predicate": "allow",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "a0",
+              "typeName": "string"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "cmp",
+              "op": "eq",
+              "left": {
+                "kind": "var",
+                "name": "a0",
+                "typeName": "string"
+              },
+              "right": {
+                "kind": "const",
+                "value": {
+                  "kind": "string",
+                  "value": "write"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "denies": [
+      {
+        "id": "rd_12",
+        "head": {
+          "predicate": "deny",
+          "terms": [
+            {
+              "kind": "const",
+              "value": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "22222222-2222-4222-8222-222222222222"
+              }
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "read"
+              }
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "11111111-1111-4111-8111-111111111111"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "renderedPolicyVd": "declare direct(User, Document);\ndeclare attr(Document, string);\n\nrh_7: link(u0, d0) if direct(u0, d0) and attr(d0, s0) and s0 < \"back\\\\slash\";\nra_8: allow(u0, \"delete\", d0) if link(u0, d0);\nra_10: allow(u0, a0, d0) if direct(u0, d0) and a0 = \"write\";\nrd_12: deny(User:\"22222222-2222-4222-8222-222222222222\", \"read\", Document:\"11111111-1111-4111-8111-111111111111\");\n",
+  "groundFacts": [],
+  "physicalTables": [],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "parity_auth_4",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "22222222-2222-4222-8222-222222222222"
+          },
+          "action": "delete",
+          "resource": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000001"
+          }
+        }
+      ]
+    }
+  ]
+}

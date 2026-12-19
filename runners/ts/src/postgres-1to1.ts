@@ -163,8 +163,16 @@ export class Postgres1to1Worker {
       const reqOpts = { ...evalOpts, conn };
       const opResults: { id: string; result: OperationResult }[] = [];
       for (const operation of request.operations) {
-        const result = await evaluateOperation(client, conn, operation, evalOpts, reqOpts);
-        opResults.push({ id: operation.id, result });
+        try {
+          const result = await evaluateOperation(client, conn, operation, evalOpts, reqOpts);
+          opResults.push({ id: operation.id, result });
+        } catch (error) {
+          const code = error instanceof Error && "code" in error ? ` [${error.code}]` : "";
+          throw new Error(
+            `${request.id}/${operation.id} ${operation.kind}${code}: ${String(error)}`,
+            { cause: error },
+          );
+        }
       }
       results.push({ id: request.id, operations: opResults });
     }

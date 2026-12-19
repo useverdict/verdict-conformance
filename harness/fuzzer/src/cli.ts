@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runLevel1Campaign } from "./level1.js";
 import { runTriadCampaign } from "./coordinator.js";
 
 function parseArgs(argv: string[]) {
@@ -8,6 +9,9 @@ function parseArgs(argv: string[]) {
   let batchSize: number | undefined;
   let seedPrefix = "triad";
   let json = false;
+  let multiEngine = false;
+  let strict = false;
+  let aotSeeds: number | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -25,11 +29,17 @@ function parseArgs(argv: string[]) {
       batchSize = Number.parseInt(argv[++i]!, 10);
     } else if (arg === "--seed-prefix" && argv[i + 1]) {
       seedPrefix = argv[++i]!;
+    } else if (arg === "--multi-engine") {
+      multiEngine = true;
+    } else if (arg === "--strict") {
+      strict = true;
+    } else if (arg === "--aot-seeds" && argv[i + 1]) {
+      aotSeeds = Number(argv[++i]);
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: verdict-conformance-fuzzer [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json]",
+        "Usage: verdict-conformance-fuzzer [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--aot-seeds N] [--strict]",
       );
       process.exit(0);
     } else {
@@ -46,11 +56,35 @@ function parseArgs(argv: string[]) {
   const level2Count =
     level === "physical-sql" ? seeds : level === "deductive" ? 0 : Math.floor(seeds / 2);
 
-  return { level1Count, level2Count, workers, batchSize, seedPrefix, json };
+  return {
+    level1Count,
+    level2Count,
+    workers,
+    batchSize,
+    seedPrefix,
+    json,
+    multiEngine,
+    strict,
+    aotSeeds,
+    seeds,
+  };
 }
 
 async function main(): Promise<void> {
   const config = parseArgs(process.argv.slice(2));
+  if (config.multiEngine) {
+    const summary = await runLevel1Campaign({
+      seeds: config.seeds,
+      workers: config.workers,
+      batchSize: config.batchSize,
+      seedPrefix: config.seedPrefix === "triad" ? "level1" : config.seedPrefix,
+      strict: config.strict,
+      aotSeeds: config.aotSeeds,
+    });
+    console.log(JSON.stringify(summary, null, 2));
+    process.exitCode = summary.fatal ? 1 : 0;
+    return;
+  }
   let lastLogged = 0;
 
   const summary = await runTriadCampaign({

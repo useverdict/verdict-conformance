@@ -37,10 +37,24 @@ jobs:
           retention-days: 1
 
   node:
-    name: TypeScript Oracle, Soufflé & Fuzzer Triad
+    name: Level 1 Multi-Engine Conformance
     needs: lean
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VERDICT_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -60,4 +74,13 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-souffle-2.5-${{ hashFiles('scripts/ensure-souffle.sh') }}
       - run: bash scripts/ensure-souffle.sh
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runners/go/go.mod
+          cache-dependency-path: runners/go/go.sum
       - run: pnpm check
+      - run: CGO_ENABLED=0 go test ./...
+        working-directory: runners/go
+      - run: CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .
+        working-directory: runners/go
+      - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2

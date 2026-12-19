@@ -534,10 +534,13 @@ import { generateBundle } from "./harness/fuzzer/dist/index.js";
 import { evaluateBundle } from "./packages/oracle/dist/index.js";
 
 function hasMutualRecursion(bundle) {
-  const preds = new Set();
-  for (const r of bundle.rules.helpers) preds.add(r.head.predicate);
-  // mut_a <-> mut_b is the generator's 2-predicate mutual recursion SCC.
-  return bundle.rules.helpers.some((r) => r.head.predicate === "mut_b");
+  const referencesMutA = (condition) => {
+    if (!condition) return false;
+    if (condition.kind === "atom") return condition.predicate === "mut_a";
+    if (condition.kind === "and" || condition.kind === "or") return condition.items.some(referencesMutA);
+    return false;
+  };
+  return bundle.rules.helpers.some((r) => r.head.predicate === "mut_b" && referencesMutA(r.body));
 }
 
 const target = %d;
