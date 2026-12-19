@@ -49,14 +49,16 @@ func buildVerdictGenBinary(ctx context.Context, modDir, dstBin string) error {
 }
 
 type aotBundleItem struct {
-	ReqIndex int
-	Request  WorkerRequest
-	Synth    SynthesizedLevel1
-	Spec     aotBundleSpec
+	ReqIndex     int
+	Request      WorkerRequest
+	PolicyVd     string
+	DDL          []string
+	Level1Tables map[string]Level1TableSpec
+	Spec         aotBundleSpec
 }
 
 type aotBundleSpec struct {
-	Resources      map[string]aotResourceSpec // resource entity type -> actions
+	Resources      map[string]aotResourceSpec // logical entity type -> actions
 	QueryMethods   map[string]aotQuerySpec    // canonical op key -> method spec
 	OrderedQueries []aotQuerySpec
 	PredArgTypes   map[string][]string
@@ -99,6 +101,7 @@ type parsedGenPkg struct {
 	ContextOpts map[string]parsedContextOpt // goName(pred) -> opt
 	Resources   map[string]parsedResource   // goName(entity) -> resource
 	Queries     map[string]parsedQuery      // methodName -> query
+	ActorCtors  map[string]string           // goName(entity) -> ctor func name
 }
 
 type parsedField struct {
@@ -114,10 +117,11 @@ type parsedContextOpt struct {
 }
 
 type parsedResource struct {
-	Name       string
-	ActorType  string // "string" or "<Res>Actor"
-	ActionType string
-	Actions    map[string]string // literal action -> const name
+	Name        string // GoName (e.g. "Document", "DocItem")
+	LogicalType string // Logical .vd entity name (e.g. "Document", "doc_item")
+	ActorType   string // "string" or "<Res>Actor"
+	ActionType  string
+	Actions     map[string]string // literal action -> const name
 }
 
 type parsedQuery struct {
@@ -138,17 +142,23 @@ type aotRunnerBundleInput struct {
 	ID       string                     `json:"id"`
 	Bundle   SemanticBundle             `json:"bundle"`
 	DDL      []string                   `json:"ddl"`
-	Tables   map[string]Level1TableSpec `json:"tables"`
+	Tables   map[string]Level1TableSpec `json:"tables,omitempty"`
 }
 
 type aotRunnerOutput struct {
 	Modes map[string]map[int]WorkerResponse `json:"modes"`
 }
 
-// EvaluateAOTBatch compiles N Level 1 SemanticBundles via verdict-gen across the requested
-// sql_variants modes ("specialized", "shared") inside one temporary Go module build and
-// executes all requests sequentially against PostgreSQL 18.
+// EvaluateAOTBatch compiles N Level 1 or Level 2 SemanticBundles via verdict-gen across the
+// requested sql_variants modes ("specialized", "shared") using the pgx/v5 driver inside one
+// temporary Go module build and executes all requests sequentially against PostgreSQL 18.
 func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest, modes []string) ([]AOTBatchResult, error) {
+	return EvaluateAOTBatchWithDriver(ctx, dsn, requests, modes, AdapterPGX)
+}
+
+// EvaluateAOTBatchWithDriver compiles and executes N Level 1 or Level 2 SemanticBundles via
+// verdict-gen using either driver "pgx" (pgx/v5) or "stdsql" (database/sql).
+func EvaluateAOTBatchWithDriver(ctx context.Context, dsn string, requests []WorkerRequest, modes []string, driver string) ([]AOTBatchResult, error) {
 	if dsn == "" {
 		dsn = defaultPostgresURL()
 	}
@@ -160,18 +170,56 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 			return nil, fmt.Errorf("unsupported AOT mode %q", mode)
 		}
 	}
+	if driver == "" {
+		driver = AdapterPGX
+	}
+	var yamlDriver string
+	switch driver {
+	case AdapterPGX, "pgx/v5":
+		driver = AdapterPGX
+		yamlDriver = "pgx/v5"
+	case AdapterStdSQL:
+		yamlDriver = "stdsql"
+	default:
+		return nil, fmt.Errorf("unsupported AOT driver %q: expected pgx or stdsql", driver)
+	}
 
 	preErrors := make(map[int]*WorkerError)
 	var validItems []aotBundleItem
 
 	for i, req := range requests {
-		synth, wErr := SynthesizeLevel1(req.Bundle)
-		if wErr != nil {
-			preErrors[i] = wErr
+		var policyVd string
+		var ddls []string
+		var l1Tables map[string]Level1TableSpec
+
+		switch req.Bundle.Level {
+		case "deductive":
+			synth, wErr := SynthesizeLevel1(req.Bundle)
+			if wErr != nil {
+				preErrors[i] = wErr
+				continue
+			}
+			policyVd = synth.PolicyVd
+			ddls = synth.DDL
+			l1Tables = synth.Tables
+		case "physical-sql":
+			plan, wErr := PrepareLevel2(req.Bundle)
+			if wErr != nil {
+				preErrors[i] = wErr
+				continue
+			}
+			policyVd = plan.PolicyVd
+			ddls = plan.DDL
+		default:
+			preErrors[i] = &WorkerError{
+				Code:    "UNSUPPORTED_LEVEL",
+				Message: fmt.Sprintf("Go AOT worker supports levels \"deductive\" and \"physical-sql\", got %q", req.Bundle.Level),
+			}
 			continue
 		}
+
 		if _, err := verdict.NewSQLCompiler(verdict.SQLCompilerConfig{
-			Program:       synth.PolicyVd,
+			Program:       policyVd,
 			Authorization: true,
 			UseSearchPath: true,
 		}); err != nil {
@@ -184,17 +232,19 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 			} else {
 				preErrors[i] = &WorkerError{
 					Code:    "COMPILE_ERROR",
-					Message: fmt.Sprintf("%v\n--- policy ---\n%s", err, synth.PolicyVd),
+					Message: fmt.Sprintf("%v\n--- policy ---\n%s", err, policyVd),
 				}
 			}
 			continue
 		}
 		spec := buildAOTBundleSpec(req.Bundle)
 		validItems = append(validItems, aotBundleItem{
-			ReqIndex: i,
-			Request:  req,
-			Synth:    synth,
-			Spec:     spec,
+			ReqIndex:     i,
+			Request:      req,
+			PolicyVd:     policyVd,
+			DDL:          ddls,
+			Level1Tables: l1Tables,
+			Spec:         spec,
 		})
 	}
 
@@ -248,11 +298,11 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 				return nil, err
 			}
 			policyPath := filepath.Join(policyDir, "policy.vd")
-			if err := os.WriteFile(policyPath, []byte(item.Synth.PolicyVd), 0o644); err != nil {
+			if err := os.WriteFile(policyPath, []byte(item.PolicyVd), 0o644); err != nil {
 				return nil, err
 			}
 			outDir := filepath.Join(tmpDir, "gen", pkgName)
-			yamlText := renderVerdictGenYAML(pkgName, filepath.Join("..", "..", "gen", pkgName), mode, item.Spec)
+			yamlText := renderVerdictGenYAML(pkgName, filepath.Join("..", "..", "gen", pkgName), mode, yamlDriver, item.Spec)
 			configPath := filepath.Join(policyDir, "verdict.gen.yaml")
 			if err := os.WriteFile(configPath, []byte(yamlText), 0o644); err != nil {
 				return nil, err
@@ -283,8 +333,8 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 			if out, err := cmd.CombinedOutput(); err != nil {
 				genMu.Lock()
 				if firstGenErr == nil {
-					firstGenErr = fmt.Errorf("verdict-gen failed for seed %s (%s): %w\n%s\n--- yaml ---\n%s",
-						j.item.Request.Bundle.Seed, j.mode, err, string(out), mustReadString(j.configPath))
+					firstGenErr = fmt.Errorf("verdict-gen failed for seed %s (%s/%s): %w\n%s\n--- yaml ---\n%s",
+						j.item.Request.Bundle.Seed, j.mode, yamlDriver, err, string(out), mustReadString(j.configPath))
 				}
 				genMu.Unlock()
 			}
@@ -299,7 +349,7 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 	parsedByKey := make(map[string]parsedGenPkg, len(jobs))
 	for _, job := range jobs {
 		genFile := filepath.Join(job.outDir, "verdict.gen.go")
-		parsed, err := parseGeneratedClient(genFile, job.pkgName, "verdict_aot_batch/gen/"+job.pkgName)
+		parsed, err := parseGeneratedClient(genFile, job.pkgName, "verdict_aot_batch/gen/"+job.pkgName, job.item.Spec)
 		if err != nil {
 			return nil, fmt.Errorf("parse generated client %s: %w", genFile, err)
 		}
@@ -307,7 +357,7 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 	}
 
 	// Write single Go runner program compiling all generated AOT subpackages in one `go build`.
-	runnerSrc := generateAOTRunnerMain(validItems, modes, parsedByKey)
+	runnerSrc := generateAOTRunnerMain(validItems, modes, driver, parsedByKey)
 	if err := os.WriteFile(filepath.Join(tmpDir, "main.go"), []byte(runnerSrc), 0o644); err != nil {
 		return nil, err
 	}
@@ -318,8 +368,8 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 			ReqIndex: item.ReqIndex,
 			ID:       item.Request.ID,
 			Bundle:   item.Request.Bundle,
-			DDL:      item.Synth.DDL,
-			Tables:   item.Synth.Tables,
+			DDL:      item.DDL,
+			Tables:   item.Level1Tables,
 		}
 	}
 	inputPath := filepath.Join(tmpDir, "input.json")
@@ -337,13 +387,13 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 	buildCmd.Dir = tmpDir
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("build batched AOT runner failed: %w\n%s", err, string(out))
+		return nil, fmt.Errorf("build batched AOT runner (%s) failed: %w\n%s", driver, err, string(out))
 	}
 
 	runCmd := exec.CommandContext(ctx, runnerBin, inputPath, outputPath, dsn)
 	runCmd.Dir = tmpDir
 	if out, err := runCmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("run batched AOT runner failed: %w\n%s", err, string(out))
+		return nil, fmt.Errorf("run batched AOT runner (%s) failed: %w\n%s", driver, err, string(out))
 	}
 
 	outBytes, err := os.ReadFile(outputPath)
@@ -611,14 +661,14 @@ func buildAOTQuerySpec(methodName, key string, op BundleOperation, predArgTypes 
 	}, true
 }
 
-func renderVerdictGenYAML(pkgName, outRel, mode string, spec aotBundleSpec) string {
+func renderVerdictGenYAML(pkgName, outRel, mode, yamlDriver string, spec aotBundleSpec) string {
 	var b strings.Builder
 	b.WriteString("version: 1\n")
 	b.WriteString("policy: policy.vd\n")
 	b.WriteString("go:\n")
 	fmt.Fprintf(&b, "  package: %s\n", pkgName)
 	fmt.Fprintf(&b, "  out: %s\n", outRel)
-	b.WriteString("  driver: pgx/v5\n")
+	fmt.Fprintf(&b, "  driver: %s\n", yamlDriver)
 	b.WriteString("  uuid_type: string\n")
 	b.WriteString("  id_types: raw\n")
 	fmt.Fprintf(&b, "  sql_variants: %s\n", mode)
@@ -668,7 +718,7 @@ func renderVerdictGenYAML(pkgName, outRel, mode string, spec aotBundleSpec) stri
 	return b.String()
 }
 
-func parseGeneratedClient(path, pkgAlias, importPath string) (parsedGenPkg, error) {
+func parseGeneratedClient(path, pkgAlias, importPath string, spec aotBundleSpec) (parsedGenPkg, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
@@ -680,6 +730,12 @@ func parseGeneratedClient(path, pkgAlias, importPath string) (parsedGenPkg, erro
 		ContextOpts: make(map[string]parsedContextOpt),
 		Resources:   make(map[string]parsedResource),
 		Queries:     make(map[string]parsedQuery),
+		ActorCtors:  make(map[string]string),
+	}
+
+	logicalByGoName := make(map[string]string, len(spec.Resources))
+	for logical := range spec.Resources {
+		logicalByGoName[goName(logical)] = logical
 	}
 
 	structTypes := make(map[string][]parsedField)
@@ -688,8 +744,8 @@ func parseGeneratedClient(path, pkgAlias, importPath string) (parsedGenPkg, erro
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch s := spec.(type) {
+			for _, sSpec := range d.Specs {
+				switch s := sSpec.(type) {
 				case *ast.TypeSpec:
 					name := s.Name.Name
 					if name == "Root" {
@@ -709,6 +765,11 @@ func parseGeneratedClient(path, pkgAlias, importPath string) (parsedGenPkg, erro
 						resName := strings.TrimSuffix(name, "Client")
 						r := res.Resources[resName]
 						r.Name = resName
+						if logical, ok := logicalByGoName[resName]; ok {
+							r.LogicalType = logical
+						} else {
+							r.LogicalType = resName
+						}
 						r.ActionType = resName + "Action"
 						for _, m := range iface.Methods.List {
 							if len(m.Names) > 0 && m.Names[0].Name == "Authorize" {
@@ -740,6 +801,9 @@ func parseGeneratedClient(path, pkgAlias, importPath string) (parsedGenPkg, erro
 				continue
 			}
 			fname := d.Name.Name
+			if d.Type.Results != nil && len(d.Type.Results.List) == 1 && exprTypeName(d.Type.Results.List[0].Type) == "actorRef" {
+				res.ActorCtors[fname] = fname
+			}
 			if strings.HasPrefix(fname, "With") && len(d.Type.Params.List) == 1 {
 				if arr, ok := d.Type.Params.List[0].Type.(*ast.ArrayType); ok && arr.Len == nil {
 					elemType := exprTypeName(arr.Elt)
@@ -881,7 +945,7 @@ func mustReadString(path string) string {
 	return string(b)
 }
 
-func generateAOTRunnerMain(items []aotBundleItem, modes []string, parsedByKey map[string]parsedGenPkg) string {
+func generateAOTRunnerMain(items []aotBundleItem, modes []string, driver string, parsedByKey map[string]parsedGenPkg) string {
 	var b bytes.Buffer
 	b.WriteString(`package main
 
@@ -892,14 +956,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/jackc/pgx/v5"
 `)
+	if driver == AdapterStdSQL {
+		b.WriteString("\t\"database/sql\"\n\t_ \"github.com/jackc/pgx/v5/stdlib\"\n")
+	} else {
+		b.WriteString("\t\"github.com/jackc/pgx/v5\"\n\t\"github.com/jackc/pgx/v5/pgxpool\"\n")
+	}
 	for _, item := range items {
 		for _, mode := range modes {
 			pkgName := fmt.Sprintf("b%d_%s", item.ReqIndex, mode)
@@ -910,8 +981,13 @@ import (
 	b.WriteString(")\n\n")
 
 	b.WriteString(aotRunnerSharedRuntime)
+	if driver == AdapterStdSQL {
+		b.WriteString(aotRunnerStdSQLDriver)
+	} else {
+		b.WriteString(aotRunnerPGXDriver)
+	}
 
-	b.WriteString("func runAll(ctx context.Context, conn *pgx.Conn, schema string, input aotRunnerInput) aotRunnerOutput {\n")
+	b.WriteString("func runAll(ctx context.Context, db driverDB, schema string, input aotRunnerInput) aotRunnerOutput {\n")
 	b.WriteString("\tout := aotRunnerOutput{Modes: make(map[string]map[int]WorkerResponse)}\n")
 	for _, mode := range modes {
 		fmt.Fprintf(&b, "\tout.Modes[%q] = make(map[int]WorkerResponse)\n", mode)
@@ -920,14 +996,14 @@ import (
 	b.WriteString("\tfor _, item := range input.Items { byIdx[item.ReqIndex] = item }\n")
 	for _, item := range items {
 		fmt.Fprintf(&b, "\t{\n\t\titem := byIdx[%d]\n", item.ReqIndex)
-		b.WriteString("\t\tif err := provisionBundle(ctx, conn, schema, item); err != nil {\n")
+		b.WriteString("\t\tif err := provisionBundle(ctx, db, schema, item); err != nil {\n")
 		for _, mode := range modes {
 			fmt.Fprintf(&b, "\t\t\tout.Modes[%q][%d] = WorkerResponse{ID: item.ID, OK: false, Error: &WorkerError{Code: \"PROVISION_ERROR\", Message: err.Error()}}\n", mode, item.ReqIndex)
 		}
 		b.WriteString("\t\t} else {\n")
 		for _, mode := range modes {
 			pkgName := fmt.Sprintf("b%d_%s", item.ReqIndex, mode)
-			fmt.Fprintf(&b, "\t\t\tout.Modes[%q][%d] = run_%s(ctx, conn, item)\n", mode, item.ReqIndex, pkgName)
+			fmt.Fprintf(&b, "\t\t\tout.Modes[%q][%d] = run_%s(ctx, db, item)\n", mode, item.ReqIndex, pkgName)
 		}
 		b.WriteString("\t\t}\n\t}\n")
 	}
@@ -945,8 +1021,13 @@ import (
 }
 
 func emitBundleModeRunner(b *bytes.Buffer, pkgName string, item aotBundleItem, p parsedGenPkg) {
-	fmt.Fprintf(b, "func run_%s(ctx context.Context, conn *pgx.Conn, item aotRunnerBundleInput) WorkerResponse {\n", pkgName)
-	fmt.Fprintf(b, "\troot := %s.New(conn)\n", p.PkgAlias)
+	fmt.Fprintf(b, "func run_%s(ctx context.Context, db driverDB, item aotRunnerBundleInput) WorkerResponse {\n", pkgName)
+	fmt.Fprintf(b, "\troot := %s.New(db)\n", p.PkgAlias)
+	b.WriteString("\tif item.Bundle.Level == \"physical-sql\" {\n")
+	b.WriteString("\t\tif err := root.VerifyTables(ctx); err != nil {\n")
+	b.WriteString("\t\t\treturn WorkerResponse{ID: item.ID, OK: false, Error: &WorkerError{Code: \"VERIFY_TABLES_ERROR\", Message: err.Error()}}\n")
+	b.WriteString("\t\t}\n")
+	b.WriteString("\t}\n")
 	b.WriteString("\tresults := make([]RequestResult, 0, len(item.Bundle.Requests))\n")
 	b.WriteString("\tfor _, req := range item.Bundle.Requests {\n")
 
@@ -980,7 +1061,6 @@ func emitBundleModeRunner(b *bytes.Buffer, pkgName string, item aotBundleItem, p
 	// Build context CallOptions for this request.
 	fmt.Fprintf(b, "\t\tvar callOpts []%s.CallOption\n", p.PkgAlias)
 	if len(p.ContextOpts) > 0 {
-		// Group request.ContextFacts by predicate name.
 		b.WriteString("\t\tctxByPred := make(map[string][]GroundFact)\n")
 		b.WriteString("\t\tfor _, cf := range req.ContextFacts { ctxByPred[cf.Predicate] = append(ctxByPred[cf.Predicate], cf) }\n")
 		for _, pred := range item.Request.Bundle.Declarations.Predicates {
@@ -1076,6 +1156,27 @@ func sortedResourceNames(resources map[string]parsedResource) []string {
 	return names
 }
 
+func emitActorValue(b *bytes.Buffer, p parsedGenPkg, r parsedResource, item aotBundleItem, actorVar string) {
+	if r.ActorType == "" || r.ActorType == "string" {
+		fmt.Fprintf(b, "\t\t\t\t\t\t%s := op.Actor.ID\n", actorVar)
+		b.WriteString("\t\t\t\t\t\tactorSupported := true\n")
+		return
+	}
+	fmt.Fprintf(b, "\t\t\t\t\t\tvar %s %s.%s\n", actorVar, p.PkgAlias, r.ActorType)
+	b.WriteString("\t\t\t\t\t\tactorSupported := true\n")
+	b.WriteString("\t\t\t\t\t\tswitch op.Actor.EntityType {\n")
+	entities := slices.Clone(item.Request.Bundle.Declarations.Entities)
+	slices.Sort(entities)
+	for _, ent := range entities {
+		ctorName := goName(ent)
+		if _, ok := p.ActorCtors[ctorName]; ok {
+			fmt.Fprintf(b, "\t\t\t\t\t\tcase %q: %s = %s.%s(op.Actor.ID)\n", ent, actorVar, p.PkgAlias, ctorName)
+		}
+	}
+	b.WriteString("\t\t\t\t\t\tdefault: actorSupported = false\n")
+	b.WriteString("\t\t\t\t\t\t}\n")
+}
+
 func emitActionLookup(b *bytes.Buffer, pkgAlias string, r parsedResource, varName string) {
 	fmt.Fprintf(b, "\t\t\t\tvar %s %s.%s\n", varName, pkgAlias, r.ActionType)
 	b.WriteString("\t\t\t\tactionSupported := true\n")
@@ -1096,11 +1197,13 @@ func emitAOTAuthorizeSwitch(b *bytes.Buffer, p parsedGenPkg, item aotBundleItem)
 	b.WriteString("\t\t\t\tswitch op.Resource.LogicalType() {\n")
 	for _, rName := range sortedResourceNames(p.Resources) {
 		r := p.Resources[rName]
-		fmt.Fprintf(b, "\t\t\t\tcase %q:\n", rName)
+		fmt.Fprintf(b, "\t\t\t\tcase %q:\n", r.LogicalType)
 		emitActionLookup(b, p.PkgAlias, r, "act")
 		b.WriteString("\t\t\t\t\tif !actionSupported {\n\t\t\t\t\t\tres = boolResult(false)\n\t\t\t\t\t} else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\tallowed, callErr := client.%s().Authorize(ctx, op.Actor.ID, act, op.Resource.ID, callOpts...)\n", rName)
-		b.WriteString("\t\t\t\t\t\terr = callErr\n\t\t\t\t\t\tres = boolResult(allowed)\n\t\t\t\t\t}\n")
+		emitActorValue(b, p, r, item, "actorArg")
+		b.WriteString("\t\t\t\t\t\tif !actorSupported {\n\t\t\t\t\t\t\tres = boolResult(false)\n\t\t\t\t\t\t} else {\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\tallowed, callErr := client.%s().Authorize(ctx, actorArg, act, op.Resource.ID, callOpts...)\n", r.Name)
+		b.WriteString("\t\t\t\t\t\t\terr = callErr\n\t\t\t\t\t\t\tres = boolResult(allowed)\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n")
 	}
 	b.WriteString("\t\t\t\tdefault:\n\t\t\t\t\tres = boolResult(false)\n\t\t\t\t}\n")
 }
@@ -1109,14 +1212,16 @@ func emitAOTEnumerateSwitch(b *bytes.Buffer, p parsedGenPkg, item aotBundleItem)
 	b.WriteString("\t\t\t\tswitch op.ResourceType {\n")
 	for _, rName := range sortedResourceNames(p.Resources) {
 		r := p.Resources[rName]
-		fmt.Fprintf(b, "\t\t\t\tcase %q:\n", rName)
+		fmt.Fprintf(b, "\t\t\t\tcase %q:\n", r.LogicalType)
 		emitActionLookup(b, p.PkgAlias, r, "act")
 		b.WriteString("\t\t\t\t\tif !actionSupported {\n\t\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t\t} else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\tids, _, callErr := client.%s().AuthorizedIDs(ctx, op.Actor.ID, act, callOpts...)\n", rName)
-		b.WriteString("\t\t\t\t\t\terr = callErr\n")
-		b.WriteString("\t\t\t\t\t\tvals := make([]GroundValue, len(ids))\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\tfor i, id := range ids { vals[i] = GroundValue{Kind: \"identity\", EntityType: %q, ID: id} }\n", rName)
-		b.WriteString("\t\t\t\t\t\tres = valuesResult(UniqueSortedValues(vals))\n\t\t\t\t\t}\n")
+		emitActorValue(b, p, r, item, "actorArg")
+		b.WriteString("\t\t\t\t\t\tif !actorSupported {\n\t\t\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t\t\t} else {\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\tids, _, callErr := client.%s().AuthorizedIDs(ctx, actorArg, act, callOpts...)\n", r.Name)
+		b.WriteString("\t\t\t\t\t\t\terr = callErr\n")
+		b.WriteString("\t\t\t\t\t\t\tvals := make([]GroundValue, len(ids))\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\tfor i, id := range ids { vals[i] = GroundValue{Kind: \"identity\", EntityType: %q, ID: id} }\n", r.LogicalType)
+		b.WriteString("\t\t\t\t\t\t\tres = valuesResult(UniqueSortedValues(vals))\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n")
 	}
 	b.WriteString("\t\t\t\tdefault:\n\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t}\n")
 }
@@ -1127,15 +1232,17 @@ func emitAOTFilterSwitch(b *bytes.Buffer, p parsedGenPkg, item aotBundleItem) {
 	for _, rName := range sortedResourceNames(p.Resources) {
 		r := p.Resources[rName]
 		b.WriteString("\t\t\t\tif err == nil {\n\t\t\t\t\tvar ids []string\n")
-		fmt.Fprintf(b, "\t\t\t\t\tfor _, c := range op.Candidates { if c.LogicalType() == %q { ids = append(ids, c.ID) } }\n", rName)
+		fmt.Fprintf(b, "\t\t\t\t\tfor _, c := range op.Candidates { if c.LogicalType() == %q { ids = append(ids, c.ID) } }\n", r.LogicalType)
 		b.WriteString("\t\t\t\t\tif len(ids) > 0 {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\tactiveResources = append(activeResources, %q)\n", rName)
+		fmt.Fprintf(b, "\t\t\t\t\t\tactiveResources = append(activeResources, %q)\n", r.LogicalType)
 		emitActionLookup(b, p.PkgAlias, r, "act")
 		b.WriteString("\t\t\t\t\t\tif actionSupported {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\t\tkept, callErr := client.%s().FilterIDs(ctx, op.Actor.ID, act, ids, callOpts...)\n", rName)
-		b.WriteString("\t\t\t\t\t\t\tif callErr != nil { err = callErr } else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tkeptByResource[%q] = kept\n", rName)
-		b.WriteString("\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n")
+		emitActorValue(b, p, r, item, "actorArg")
+		b.WriteString("\t\t\t\t\t\t\tif actorSupported {\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tkept, callErr := client.%s().FilterIDs(ctx, actorArg, act, ids, callOpts...)\n", r.Name)
+		b.WriteString("\t\t\t\t\t\t\t\tif callErr != nil { err = callErr } else {\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\t\t\tkeptByResource[%q] = kept\n", r.LogicalType)
+		b.WriteString("\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n")
 	}
 	b.WriteString("\t\t\t\tif err == nil {\n")
 	b.WriteString("\t\t\t\t\toutVals, mergeErr := mergeAOTFilterResults(op.Candidates, activeResources, keptByResource)\n")
@@ -1148,19 +1255,23 @@ func emitAOTSQLExistsSwitch(b *bytes.Buffer, p parsedGenPkg, item aotBundleItem)
 	for _, rName := range sortedResourceNames(p.Resources) {
 		r := p.Resources[rName]
 		b.WriteString("\t\t\t\tif err == nil {\n\t\t\t\t\tvar matching []GroundValue\n")
-		fmt.Fprintf(b, "\t\t\t\t\tfor _, c := range op.CandidateDomain { if c.LogicalType() == %q { matching = append(matching, c) } }\n", rName)
+		fmt.Fprintf(b, "\t\t\t\t\tfor _, c := range op.CandidateDomain { if c.LogicalType() == %q { matching = append(matching, c) } }\n", r.LogicalType)
 		b.WriteString("\t\t\t\t\tif len(matching) > 0 {\n")
 		emitActionLookup(b, p.PkgAlias, r, "act")
 		b.WriteString("\t\t\t\t\t\tif actionSupported {\n")
-		b.WriteString("\t\t\t\t\t\t\tif popErr := populateCandidateTable(ctx, conn, \"vconf_cand_exists\", \"text\", matching); popErr != nil {\n")
-		b.WriteString("\t\t\t\t\t\t\t\terr = popErr\n\t\t\t\t\t\t\t} else {\n")
+		emitActorValue(b, p, r, item, "actorArg")
+		b.WriteString("\t\t\t\t\t\t\tif actorSupported {\n")
 		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tsqlOpts := slices.Clone(callOpts)\n")
 		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tif op.Correlated { sqlOpts = append(sqlOpts, %s.WithCorrelated()) }\n", p.PkgAlias)
-		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tfrag, fragErr := client.%s().IsAuthorizedSQL(op.Actor.ID, act, \"c.id\", 1, sqlOpts...)\n", rName)
+		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tfrag, fragErr := client.%s().IsAuthorizedSQL(actorArg, act, \"c.id\", 1, sqlOpts...)\n", r.Name)
 		b.WriteString("\t\t\t\t\t\t\t\tif fragErr != nil { err = fragErr } else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\t\t\t\tmatched, qErr := queryTypedColumnValues(ctx, conn, %q, `SELECT DISTINCT c.\"id\" FROM \"vconf_cand_exists\" AS c WHERE (` + frag.SQL + `)`, frag.Parameters...)\n", rName)
-		b.WriteString("\t\t\t\t\t\t\t\t\tif qErr != nil { err = qErr } else { collected = append(collected, matched...) }\n")
-		b.WriteString("\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n")
+		b.WriteString("\t\t\t\t\t\t\t\t\tddlType := `text COLLATE \"C\"`\n\t\t\t\t\t\t\t\t\tidSelect := `c.\"id\"`\n")
+		b.WriteString("\t\t\t\t\t\t\t\t\tif frag.PhysicalType == \"uuid\" { ddlType = \"uuid\"; idSelect = `c.\"id\"::text` }\n")
+		b.WriteString("\t\t\t\t\t\t\t\t\tif popErr := populateCandidateTable(ctx, db, \"vconf_cand_exists\", ddlType, matching); popErr != nil {\n")
+		b.WriteString("\t\t\t\t\t\t\t\t\t\terr = popErr\n\t\t\t\t\t\t\t\t\t} else {\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\t\t\t\tmatched, qErr := queryTypedColumnValues(ctx, db, %q, `SELECT DISTINCT ` + idSelect + ` FROM \"vconf_cand_exists\" AS c WHERE (` + frag.SQL + `)`, frag.Parameters...)\n", r.LogicalType)
+		b.WriteString("\t\t\t\t\t\t\t\t\t\tif qErr != nil { err = qErr } else { collected = append(collected, matched...) }\n")
+		b.WriteString("\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n")
 	}
 	b.WriteString("\t\t\t\tif err == nil { res = valuesResult(UniqueSortedValues(collected)) }\n")
 }
@@ -1169,18 +1280,22 @@ func emitAOTSQLEnumerateSwitch(b *bytes.Buffer, p parsedGenPkg, item aotBundleIt
 	b.WriteString("\t\t\t\tswitch op.ResourceType {\n")
 	for _, rName := range sortedResourceNames(p.Resources) {
 		r := p.Resources[rName]
-		fmt.Fprintf(b, "\t\t\t\tcase %q:\n", rName)
+		fmt.Fprintf(b, "\t\t\t\tcase %q:\n", r.LogicalType)
 		emitActionLookup(b, p.PkgAlias, r, "act")
 		b.WriteString("\t\t\t\t\tif !actionSupported {\n\t\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t\t} else {\n")
-		b.WriteString("\t\t\t\t\t\tvar matching []GroundValue\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\tfor _, c := range op.CandidateDomain { if c.LogicalType() == %q { matching = append(matching, c) } }\n", rName)
-		b.WriteString("\t\t\t\t\t\tif popErr := populateCandidateTable(ctx, conn, \"vconf_cand_enum\", \"text\", matching); popErr != nil {\n")
-		b.WriteString("\t\t\t\t\t\t\terr = popErr\n\t\t\t\t\t\t} else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\t\tfrag, fragErr := client.%s().AuthorizedIDsSQL(op.Actor.ID, act, 1, callOpts...)\n", rName)
+		emitActorValue(b, p, r, item, "actorArg")
+		b.WriteString("\t\t\t\t\t\tif !actorSupported {\n\t\t\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t\t\t} else {\n")
+		b.WriteString("\t\t\t\t\t\t\tvar matching []GroundValue\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\tfor _, c := range op.CandidateDomain { if c.LogicalType() == %q { matching = append(matching, c) } }\n", r.LogicalType)
+		fmt.Fprintf(b, "\t\t\t\t\t\t\tfrag, fragErr := client.%s().AuthorizedIDsSQL(actorArg, act, 1, callOpts...)\n", r.Name)
 		b.WriteString("\t\t\t\t\t\t\tif fragErr != nil { err = fragErr } else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\t\t\tmatched, qErr := queryTypedColumnValues(ctx, conn, %q, `SELECT DISTINCT c.\"id\" FROM \"vconf_cand_enum\" AS c JOIN (` + frag.SQL + `) AS permitted ON permitted.\"value\" COLLATE \"C\" = c.\"id\" COLLATE \"C\"`, frag.Parameters...)\n", rName)
-		b.WriteString("\t\t\t\t\t\t\t\tif qErr != nil { err = qErr } else { res = valuesResult(UniqueSortedValues(matched)) }\n")
-		b.WriteString("\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n")
+		b.WriteString("\t\t\t\t\t\t\t\tddlType := `text COLLATE \"C\"`\n\t\t\t\t\t\t\t\tidSelect := `c.\"id\"`\n\t\t\t\t\t\t\t\tjoinCond := `permitted.\"value\" COLLATE \"C\" = c.\"id\" COLLATE \"C\"`\n")
+		b.WriteString("\t\t\t\t\t\t\t\tif frag.PhysicalType == \"uuid\" { ddlType = \"uuid\"; idSelect = `c.\"id\"::text`; joinCond = `permitted.\"value\" = c.\"id\"` }\n")
+		b.WriteString("\t\t\t\t\t\t\t\tif popErr := populateCandidateTable(ctx, db, \"vconf_cand_enum\", ddlType, matching); popErr != nil {\n")
+		b.WriteString("\t\t\t\t\t\t\t\t\terr = popErr\n\t\t\t\t\t\t\t\t} else {\n")
+		fmt.Fprintf(b, "\t\t\t\t\t\t\t\t\tmatched, qErr := queryTypedColumnValues(ctx, db, %q, `SELECT DISTINCT ` + idSelect + ` FROM \"vconf_cand_enum\" AS c JOIN (` + frag.SQL + `) AS permitted ON ` + joinCond, frag.Parameters...)\n", r.LogicalType)
+		b.WriteString("\t\t\t\t\t\t\t\t\tif qErr != nil { err = qErr } else { res = valuesResult(UniqueSortedValues(matched)) }\n")
+		b.WriteString("\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n")
 	}
 	b.WriteString("\t\t\t\tdefault:\n\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t}\n")
 }
@@ -1302,6 +1417,83 @@ func mergeAOTFilterResults(candidates []GroundValue, activeResources []string, k
 	return out, nil
 }
 
+const aotRunnerPGXDriver = `
+type driverDB = *pgxpool.Pool
+
+func openDriverDB(ctx context.Context, dsn, schema string) (driverDB, error) {
+	schemaDSN, err := dsnWithSearchPath(dsn, schema)
+	if err != nil { return nil, err }
+	cfg, err := pgxpool.ParseConfig(schemaDSN)
+	if err != nil { return nil, err }
+	if cfg.ConnConfig.RuntimeParams == nil { cfg.ConnConfig.RuntimeParams = make(map[string]string) }
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func closeDriverDB(ctx context.Context, db driverDB, schema string) {
+	_, _ = db.Exec(ctx, "DROP SCHEMA IF EXISTS "+quotePGIdent(schema)+" CASCADE")
+	db.Close()
+}
+
+func execSQL(ctx context.Context, db driverDB, sqlText string, args ...any) error {
+	_, err := db.Exec(ctx, sqlText, args...)
+	return err
+}
+
+func queryTypedColumnValues(ctx context.Context, db driverDB, logicalType, sqlText string, args ...any) ([]GroundValue, error) {
+	rows, err := db.Query(ctx, sqlText, args...)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := make([]GroundValue, 0)
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil { return nil, err }
+		out = append(out, GroundValue{Kind: "identity", EntityType: logicalType, ID: v})
+	}
+	return out, rows.Err()
+}
+`
+
+const aotRunnerStdSQLDriver = `
+type driverDB = *sql.DB
+
+func openDriverDB(ctx context.Context, dsn, schema string) (driverDB, error) {
+	schemaDSN, err := dsnWithSearchPath(dsn, schema)
+	if err != nil { return nil, err }
+	db, err := sql.Open("pgx", schemaDSN)
+	if err != nil { return nil, err }
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func closeDriverDB(ctx context.Context, db driverDB, schema string) {
+	_, _ = db.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+quotePGIdent(schema)+" CASCADE")
+	_ = db.Close()
+}
+
+func execSQL(ctx context.Context, db driverDB, sqlText string, args ...any) error {
+	_, err := db.ExecContext(ctx, sqlText, args...)
+	return err
+}
+
+func queryTypedColumnValues(ctx context.Context, db driverDB, logicalType, sqlText string, args ...any) ([]GroundValue, error) {
+	rows, err := db.QueryContext(ctx, sqlText, args...)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := make([]GroundValue, 0)
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil { return nil, err }
+		out = append(out, GroundValue{Kind: "identity", EntityType: logicalType, ID: v})
+	}
+	return out, rows.Err()
+}
+`
+
 const aotRunnerSharedRuntime = `
 type GroundValue struct {
 	Kind        string ` + "`json:\"kind\"`" + `
@@ -1376,6 +1568,16 @@ type PredicateDecl struct {
 type Declarations struct {
 	Predicates []PredicateDecl ` + "`json:\"predicates\"`" + `
 }
+type PhysicalColumn struct {
+	Name     string ` + "`json:\"name\"`" + `
+	SQLType  string ` + "`json:\"sqlType\"`" + `
+	Nullable bool   ` + "`json:\"nullable\"`" + `
+}
+type PhysicalTable struct {
+	TableName string                    ` + "`json:\"tableName\"`" + `
+	Columns   []PhysicalColumn          ` + "`json:\"columns\"`" + `
+	Rows      []map[string]*GroundValue ` + "`json:\"rows\"`" + `
+}
 type GroundFact struct {
 	Predicate string        ` + "`json:\"predicate\"`" + `
 	Terms     []GroundValue ` + "`json:\"terms\"`" + `
@@ -1405,10 +1607,12 @@ type BundleRequest struct {
 	Operations      []BundleOperation      ` + "`json:\"operations\"`" + `
 }
 type SemanticBundle struct {
-	Seed         string          ` + "`json:\"seed\"`" + `
-	Declarations Declarations    ` + "`json:\"declarations\"`" + `
-	GroundFacts  []GroundFact    ` + "`json:\"groundFacts\"`" + `
-	Requests     []BundleRequest ` + "`json:\"requests\"`" + `
+	Seed           string          ` + "`json:\"seed\"`" + `
+	Level          string          ` + "`json:\"level\"`" + `
+	Declarations   Declarations    ` + "`json:\"declarations\"`" + `
+	GroundFacts    []GroundFact    ` + "`json:\"groundFacts\"`" + `
+	PhysicalTables []PhysicalTable ` + "`json:\"physicalTables,omitempty\"`" + `
+	Requests       []BundleRequest ` + "`json:\"requests\"`" + `
 }
 type Level1TableSpec struct {
 	Predicate string   ` + "`json:\"Predicate\"`" + `
@@ -1421,7 +1625,7 @@ type aotRunnerBundleInput struct {
 	ID       string                     ` + "`json:\"id\"`" + `
 	Bundle   SemanticBundle             ` + "`json:\"bundle\"`" + `
 	DDL      []string                   ` + "`json:\"ddl\"`" + `
-	Tables   map[string]Level1TableSpec ` + "`json:\"tables\"`" + `
+	Tables   map[string]Level1TableSpec ` + "`json:\"tables,omitempty\"`" + `
 }
 type aotRunnerInput struct {
 	Items []aotRunnerBundleInput ` + "`json:\"items\"`" + `
@@ -1494,6 +1698,19 @@ func execErr(id, reqID string, err error) WorkerResponse {
 	return WorkerResponse{ID: id, OK: false, Error: &WorkerError{Code: "EXECUTION_ERROR", Message: fmt.Sprintf("request %s: %v", reqID, err)}}
 }
 
+func dsnWithSearchPath(dsn, schema string) (string, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil { return "", err }
+		q := u.Query()
+		q.Set("search_path", schema)
+		q.Set("default_query_exec_mode", "exec")
+		u.RawQuery = q.Encode()
+		return u.String(), nil
+	}
+	return fmt.Sprintf("%s search_path=%s default_query_exec_mode=exec", dsn, schema), nil
+}
+
 func mergeAOTFilterResults(candidates []GroundValue, activeResources []string, keptByResource map[string][]string) ([]GroundValue, error) {
 	if len(activeResources) == 0 {
 		return []GroundValue{}, nil
@@ -1542,19 +1759,74 @@ func groundValueToSQLParam(v GroundValue) (any, error) {
 	}
 }
 
-func provisionBundle(ctx context.Context, conn *pgx.Conn, schema string, item aotRunnerBundleInput) error {
+func encodePhysicalCell(col PhysicalColumn, cell *GroundValue) (any, error) {
+	if cell == nil { return nil, nil }
+	switch col.SQLType {
+	case "timestamptz:s":
+		n, err := cell.Int64Value()
+		if err != nil { return nil, err }
+		return time.Unix(n, 0).UTC(), nil
+	case "timestamptz:ms":
+		n, err := cell.Int64Value()
+		if err != nil { return nil, err }
+		return time.UnixMilli(n).UTC(), nil
+	case "timestamptz":
+		us, err := strconv.ParseInt(cell.EpochMicros, 10, 64)
+		if err != nil { return nil, err }
+		return time.UnixMicro(us).UTC(), nil
+	case "integer":
+		n, err := cell.Int64Value()
+		if err != nil { return nil, err }
+		if n < math.MinInt32 || n > math.MaxInt32 { return nil, fmt.Errorf("int32 overflow %d", n) }
+		return int32(n), nil
+	case "bigint":
+		return cell.Int64Value()
+	case "boolean":
+		return cell.BoolValue()
+	case "uuid", "text", "varchar":
+		if cell.Kind == "identity" { return cell.ID, nil }
+		return cell.StringValue()
+	default:
+		return nil, fmt.Errorf("unsupported physical SQL type %q", col.SQLType)
+	}
+}
+
+func provisionBundle(ctx context.Context, db driverDB, schema string, item aotRunnerBundleInput) error {
 	qSchema := quotePGIdent(schema)
-	if _, err := conn.Exec(ctx, "DROP SCHEMA IF EXISTS "+qSchema+" CASCADE"); err != nil { return err }
-	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+qSchema); err != nil { return err }
-	if _, err := conn.Exec(ctx, "SET search_path TO "+qSchema); err != nil { return err }
+	if err := execSQL(ctx, db, "DROP SCHEMA IF EXISTS "+qSchema+" CASCADE"); err != nil { return err }
+	if err := execSQL(ctx, db, "CREATE SCHEMA "+qSchema); err != nil { return err }
 	for _, ddl := range item.DDL {
-		if _, err := conn.Exec(ctx, ddl); err != nil { return err }
+		if err := execSQL(ctx, db, ddl); err != nil { return err }
+	}
+	if item.Bundle.Level == "physical-sql" {
+		for _, tbl := range item.Bundle.PhysicalTables {
+			if len(tbl.Columns) == 0 { continue }
+			cols := make([]string, len(tbl.Columns))
+			placeholders := make([]string, len(tbl.Columns))
+			for i, col := range tbl.Columns {
+				cols[i] = quotePGIdent(col.Name)
+				placeholders[i] = fmt.Sprintf("$%d", i+1)
+			}
+			insertSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", quotePGIdent(tbl.TableName), strings.Join(cols, ", "), strings.Join(placeholders, ", "))
+			for _, row := range tbl.Rows {
+				args := make([]any, len(tbl.Columns))
+				for i, col := range tbl.Columns {
+					var cell *GroundValue
+					if row != nil { cell = row[col.Name] }
+					val, err := encodePhysicalCell(col, cell)
+					if err != nil { return err }
+					args[i] = val
+				}
+				if err := execSQL(ctx, db, insertSQL, args...); err != nil { return err }
+			}
+		}
+		return nil
 	}
 	for _, fact := range item.Bundle.GroundFacts {
 		spec, ok := item.Tables[fact.Predicate]
 		if !ok { return fmt.Errorf("undeclared fact predicate %q", fact.Predicate) }
 		if spec.Nullary {
-			if _, err := conn.Exec(ctx, fmt.Sprintf("INSERT INTO %s (\"present\") VALUES (TRUE)", quotePGIdent(spec.TableName))); err != nil { return err }
+			if err := execSQL(ctx, db, fmt.Sprintf("INSERT INTO %s (\"present\") VALUES (TRUE)", quotePGIdent(spec.TableName))); err != nil { return err }
 			continue
 		}
 		cols := make([]string, len(spec.ArgTypes))
@@ -1568,34 +1840,21 @@ func provisionBundle(ctx context.Context, conn *pgx.Conn, schema string, item ao
 			args[i] = val
 		}
 		sqlText := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", quotePGIdent(spec.TableName), strings.Join(cols, ", "), strings.Join(placeholders, ", "))
-		if _, err := conn.Exec(ctx, sqlText, args...); err != nil { return err }
+		if err := execSQL(ctx, db, sqlText, args...); err != nil { return err }
 	}
 	return nil
 }
 
-func populateCandidateTable(ctx context.Context, conn *pgx.Conn, tableName, pgType string, values []GroundValue) error {
+func populateCandidateTable(ctx context.Context, db driverDB, tableName, ddlType string, values []GroundValue) error {
 	qTable := quotePGIdent(tableName)
-	if _, err := conn.Exec(ctx, "DROP TABLE IF EXISTS "+qTable); err != nil { return err }
-	if _, err := conn.Exec(ctx, fmt.Sprintf("CREATE TABLE %s (\"id\" %s NOT NULL)", qTable, pgType)); err != nil { return err }
+	if err := execSQL(ctx, db, "DROP TABLE IF EXISTS "+qTable); err != nil { return err }
+	if err := execSQL(ctx, db, fmt.Sprintf("CREATE TABLE %s (\"id\" %s NOT NULL)", qTable, ddlType)); err != nil { return err }
 	for _, val := range values {
 		param, err := groundValueToSQLParam(val)
 		if err != nil { return err }
-		if _, err := conn.Exec(ctx, fmt.Sprintf("INSERT INTO %s (\"id\") VALUES ($1)", qTable), param); err != nil { return err }
+		if err := execSQL(ctx, db, fmt.Sprintf("INSERT INTO %s (\"id\") VALUES ($1)", qTable), param); err != nil { return err }
 	}
 	return nil
-}
-
-func queryTypedColumnValues(ctx context.Context, conn *pgx.Conn, logicalType, sqlText string, args ...any) ([]GroundValue, error) {
-	rows, err := conn.Query(ctx, sqlText, args...)
-	if err != nil { return nil, err }
-	defer rows.Close()
-	out := make([]GroundValue, 0)
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil { return nil, err }
-		out = append(out, GroundValue{Kind: "identity", EntityType: logicalType, ID: v})
-	}
-	return out, rows.Err()
 }
 
 func queryOpKey(op BundleOperation, preds []PredicateDecl) string {
@@ -1703,22 +1962,18 @@ func main() {
 	if err := json.Unmarshal(inBytes, &input); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
 	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(os.Args[3])
-	if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
-	cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
-	conn, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
-
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 	schema := fmt.Sprintf("fuzz_go_aot_%d_%s", os.Getpid(), hex.EncodeToString(raw[:]))
-	defer func() {
-		_, _ = conn.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+quotePGIdent(schema)+" CASCADE")
-		_ = conn.Close(context.Background())
-	}()
+
+	db, err := openDriverDB(ctx, os.Args[3], schema)
+	if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+	defer closeDriverDB(context.Background(), db, schema)
 
 	_ = errors.New
-	out := runAll(ctx, conn, schema, input)
+	_ = time.UTC
+	_ = math.MaxInt32
+	out := runAll(ctx, db, schema, input)
 	outBytes, err := json.Marshal(out)
 	if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 	if err := os.WriteFile(os.Args[2], outBytes, 0o644); err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }

@@ -15,15 +15,37 @@ import (
 )
 
 func main() {
-	stdio := flag.Bool("stdio", false, "run persistent NDJSON Level 1 conformance worker over stdin/stdout")
+	stdio := flag.Bool("stdio", false, "run persistent NDJSON Level 1/Level 2 conformance worker over stdin/stdout")
+	adapter := flag.String("adapter", AdapterPGX, "PostgreSQL adapter for --stdio: pgx or stdsql")
+	sqlgenInline := flag.Bool("sqlgen-inline", false, "execute sql.exists and sql.enumerate via sqlgen.InlineSQL host queries on --stdio")
 	aotBatch := flag.Bool("aot-batch", false, "compile and evaluate a batch of NDJSON WorkerRequests via verdict-gen AOT")
 	aotMode := flag.String("aot-mode", "both", "verdict-gen AOT sql_variants mode: specialized, shared, or both")
+	aotDriver := flag.String("aot-driver", AdapterPGX, "verdict-gen AOT driver: pgx or stdsql")
+	negativeStdio := flag.Bool("negative-stdio", false, "run persistent NDJSON malformed-.vd and malformed-host-SQL no-panic worker over stdin/stdout")
 	dsn := flag.String("dsn", "", "PostgreSQL connection URL (defaults to VERDICT_TEST_POSTGRES_URL or local postgres)")
 	flag.Parse()
 
-	if *stdio == *aotBatch {
-		fmt.Fprintln(os.Stderr, "Usage: verdict-conformance-go (--stdio | --aot-batch [--aot-mode specialized|shared|both]) [--dsn URL]")
+	modeCount := 0
+	if *stdio {
+		modeCount++
+	}
+	if *aotBatch {
+		modeCount++
+	}
+	if *negativeStdio {
+		modeCount++
+	}
+	if modeCount != 1 {
+		fmt.Fprintln(os.Stderr, "Usage: verdict-conformance-go (--stdio [--adapter pgx|stdsql] [--sqlgen-inline] | --aot-batch [--aot-mode specialized|shared|both] [--aot-driver pgx|stdsql] | --negative-stdio) [--dsn URL]")
 		os.Exit(2)
+	}
+
+	if *negativeStdio {
+		if err := ServeNegativeStdio(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "negative stdio error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -35,7 +57,11 @@ func main() {
 	}
 
 	if *stdio {
-		worker, err := NewWorker(ctx, resolvedDSN)
+		worker, err := NewWorkerWithOptions(ctx, WorkerOptions{
+			DSN:          resolvedDSN,
+			Adapter:      *adapter,
+			SQLGenInline: *sqlgenInline,
+		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "go worker init failed: %v\n", err)
 			os.Exit(1)
@@ -60,7 +86,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "read AOT batch requests: %v\n", err)
 		os.Exit(1)
 	}
-	results, err := EvaluateAOTBatch(ctx, resolvedDSN, requests, modes)
+	results, err := EvaluateAOTBatchWithDriver(ctx, resolvedDSN, requests, modes, *aotDriver)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "AOT batch failed: %v\n", err)
 		os.Exit(1)
