@@ -182,6 +182,19 @@ importers:
         specifier: ^4.1.0
         version: 4.1.12(@types/node@24.19.5)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(tsx@4.23.16))
 
+  harness/fuzzer:
+    dependencies:
+      '@useverdict/oracle':
+        specifier: workspace:*
+        version: link:../../packages/oracle
+      verdict-conformance-souffle:
+        specifier: workspace:*
+        version: link:../../runners/souffle
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+
   packages/oracle:
     devDependencies:
       '@types/node':

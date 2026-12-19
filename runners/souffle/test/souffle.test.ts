@@ -8,7 +8,11 @@ import type {
   ConditionAst,
   RuleAst,
 } from "@useverdict/oracle";
-import { evaluateWithSouffle } from "../src/index.js";
+import {
+  evaluateBatchWithSouffle,
+  evaluateBatchWithSouffleAsync,
+  evaluateWithSouffle,
+} from "../src/index.js";
 const entity = (id: string): GroundValue => ({ kind: "identity", entityType: "Node", id });
 const str = (value: string): GroundValue => ({ kind: "string", value });
 const variable = (name: string): RuleTerm => ({ kind: "var", name, typeName: "Node" });
@@ -463,4 +467,20 @@ test("does not read inherited properties for missing physical cells", () => {
     kind: "values",
     values: [entity("b")],
   });
+});
+
+test("isolates relations and domains across batched bundles sharing predicate names", async () => {
+  const first = fixture();
+  const second = fixture();
+  second.seed = "test-2";
+  second.groundFacts = [{ predicate: "edge", terms: [entity("a"), entity("z")] }];
+  second.rules.denies = [];
+  second.requests[0]!.operations = [
+    { id: "enum", kind: "enumerate", actor: entity("a"), action: "read", resourceType: "Node" },
+    { id: "a", kind: "authorize", actor: entity("a"), action: "read", resource: entity("z") },
+    { id: "b", kind: "authorize", actor: entity("a"), action: "read", resource: entity("b") },
+  ];
+  const expected = [evaluateBundle(first), evaluateBundle(second)];
+  expect(evaluateBatchWithSouffle([first, second])).toEqual(expected);
+  expect(await evaluateBatchWithSouffleAsync([first, second])).toEqual(expected);
 });

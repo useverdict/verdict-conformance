@@ -10,6 +10,7 @@
     "format:check": "oxfmt --check .",
     "typecheck": "pnpm -r --workspace-concurrency=1 --if-present run typecheck",
     "test": "pnpm -r --workspace-concurrency=1 --if-present run test",
+    "fuzz:triad": "tsx harness/fuzzer/src/cli.ts",
     "check": "pnpm format:check && pnpm lint && pnpm build && pnpm typecheck && pnpm test"
   },
   "devDependencies": {

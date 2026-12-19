@@ -1,0 +1,1321 @@
+import { formatUtcTimestamptz } from "@useverdict/oracle";
+import type {
+  BundleOperation,
+  BundleRequest,
+  CapabilityFlag,
+  ComparisonOp,
+  ConditionAst,
+  GroundFact,
+  GroundValue,
+  RuleAst,
+  RuleTerm,
+  SemanticBundle,
+  TableMappingDecl,
+  WhereAst,
+} from "@useverdict/oracle";
+import { Prng } from "./prng.js";
+import { renderPolicyVd } from "./render-vd.js";
+
+export type GeneratorOptions = {
+  seed: string;
+  level: "deductive" | "physical-sql";
+  /** Allow stratified negation of lower-stratum derived predicates (default: false). */
+  allowDerivedNegation?: boolean;
+  /** Target minimum rule/row counts for stress or shrinker fixtures. */
+  sizeProfile?: "compact" | "large";
+};
+
+type PredicateInfo = {
+  name: string;
+  argTypes: string[];
+  kind: "fact" | "derived";
+  acceptContext?: boolean;
+  stratum: number;
+};
+
+type DomainPool = {
+  entities: string[];
+  actorType: string;
+  resourceType: string;
+  auxEntityType?: string;
+  actions: string[];
+  valuesByType: Map<string, GroundValue[]>;
+  useTimestamptz: boolean;
+  useInt64Full: boolean;
+  useSqliteDialect: boolean;
+  useUuidIds: boolean;
+  scalarType: "int" | "string" | "timestamptz" | "bool";
+  orderedScalarType: "int" | "string" | "timestamptz";
+};
+
+const ADVERSARIAL_STRINGS = [
+  "",
+  "same",
+  'q"uote',
+  "back\\slash",
+  'mix\\"both',
+  "café",
+  "日本語",
+  "🚀",
+  "\uE000",
+  "\u{10000}",
+  "a b",
+];
+
+const ADVERSARIAL_IDS = ["same", "a", "b", "c", "d", "u1", "id_2", 'x"y', "café"];
+
+const CANONICAL_UUIDS = [
+  "00000000-0000-0000-0000-000000000001",
+  "11111111-1111-4111-8111-111111111111",
+  "22222222-2222-4222-8222-222222222222",
+  "33333333-3333-4333-8333-333333333333",
+  "44444444-4444-4444-8444-444444444444",
+  "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+];
+
+const INT64_EXTREMES = [
+  "0",
+  "-1",
+  "1",
+  "42",
+  "-42",
+  "9007199254740991",
+  "-9007199254740991",
+  "9007199254740992",
+  "-9007199254740992",
+  "9223372036854775807",
+  "-9223372036854775808",
+];
+
+const SAFE_INTS = ["0", "-1", "1", "2", "10", "-10", "42"];
+
+const TIMESTAMP_EPOCHS = [
+  "-9223372036854775808",
+  "-86400000000",
+  "-1",
+  "0",
+  "1",
+  "1700000000000000",
+  "9223372036854775807",
+];
+
+const ALL_OPS: ComparisonOp[] = ["eq", "neq", "lt", "lte", "gt", "gte"];
+const EQ_OPS: ComparisonOp[] = ["eq", "neq"];
+const ORDERED_OPS: ComparisonOp[] = ["lt", "lte", "gt", "gte"];
+
+/**
+ * Generate a type-safe, stratified, range-restricted SemanticBundle from a deterministic seed.
+ */
+export function generateBundle(options: GeneratorOptions): SemanticBundle {
+  const rng = new Prng(`${options.level}:${options.seed}`);
+  const large = options.sizeProfile === "large";
+  const allowDerivedNegation = options.allowDerivedNegation ?? false;
+
+  const useTimestamptz = rng.bool(0.45);
+  const useInt64Full = rng.bool(0.6);
+  const useSqliteDialect = options.level === "physical-sql" && rng.bool(0.35);
+  const useUuidIds = !useSqliteDialect && rng.bool(0.45);
+
+  const capabilities = buildCapabilities(
+    rng,
+    options.level,
+    useTimestamptz,
+    useInt64Full,
+    useSqliteDialect,
+  );
+  const pool = buildDomainPool(
+    rng,
+    useTimestamptz,
+    useInt64Full,
+    useSqliteDialect,
+    useUuidIds,
+    large,
+  );
+  const globals = buildGlobals(rng, pool);
+  const predicates = buildPredicates(rng, pool, options.level, large);
+
+  const ruleCounter = { value: 0 };
+  const nextRuleId = (prefix: string) => `${prefix}${ruleCounter.value++}`;
+
+  const helpers = buildHelperRules(rng, pool, predicates, globals, nextRuleId, {
+    allowDerivedNegation,
+    large,
+  });
+  const allows = buildAuthRules(
+    rng,
+    "allow",
+    pool,
+    predicates,
+    globals,
+    nextRuleId,
+    allowDerivedNegation,
+    large ? 6 : rng.int(2, 4),
+  );
+  const denies = buildAuthRules(
+    rng,
+    "deny",
+    pool,
+    predicates,
+    globals,
+    nextRuleId,
+    allowDerivedNegation,
+    large ? 4 : rng.int(1, 3),
+  );
+
+  let groundFacts: GroundFact[] = [];
+  let tables: TableMappingDecl[] = [];
+  let physicalTables: SemanticBundle["physicalTables"] = [];
+
+  if (options.level === "deductive") {
+    groundFacts = buildGroundFacts(rng, pool, predicates, large);
+  } else {
+    const physical = buildPhysicalData(rng, pool, predicates, large);
+    tables = physical.tables;
+    physicalTables = physical.physicalTables;
+  }
+
+  const requests = buildRequests(rng, pool, predicates, globals, large);
+
+  const bundle: SemanticBundle = {
+    version: 1,
+    seed: options.seed,
+    level: options.level,
+    capabilities,
+    declarations: {
+      entities: pool.entities,
+      predicates: predicates.map((p) => ({
+        name: p.name,
+        argTypes: p.argTypes,
+        kind: p.kind,
+        ...(p.acceptContext ? { acceptContext: true } : {}),
+      })),
+      globals,
+      tables,
+    },
+    rules: { helpers, allows, denies },
+    renderedPolicyVd: "",
+    groundFacts,
+    physicalTables,
+    requests,
+  };
+
+  bundle.renderedPolicyVd = renderPolicyVd(bundle);
+  return bundle;
+}
+
+function buildCapabilities(
+  rng: Prng,
+  level: "deductive" | "physical-sql",
+  useTimestamptz: boolean,
+  useInt64Full: boolean,
+  useSqliteDialect: boolean,
+): CapabilityFlag[] {
+  const caps: CapabilityFlag[] = ["core-deductive"];
+  if (level === "physical-sql") {
+    if (useSqliteDialect) {
+      caps.push("core-mapped-sqlite");
+    } else {
+      caps.push("core-mapped-pg");
+      if (rng.bool(0.5)) caps.push("pg-stdsql");
+    }
+  }
+  if (!useSqliteDialect) {
+    if (rng.bool(0.4)) caps.push("aot-specialized");
+    if (rng.bool(0.4)) caps.push("aot-shared");
+    if (rng.bool(0.5)) caps.push("sql-inline");
+    if (rng.bool(0.5)) caps.push("correlated");
+  }
+  if (useTimestamptz) caps.push("timestamptz");
+  if (useInt64Full) caps.push("int64-full");
+  return caps;
+}
+
+function buildDomainPool(
+  rng: Prng,
+  useTimestamptz: boolean,
+  useInt64Full: boolean,
+  useSqliteDialect: boolean,
+  useUuidIds: boolean,
+  large: boolean,
+): DomainPool {
+  const hasAux = rng.bool(0.65) || large;
+  const auxEntityType = hasAux ? rng.pick(["Group", "Folder", "Team"]) : undefined;
+  const actorType = "User";
+  const resourceType = "Document";
+  const entities = auxEntityType
+    ? [actorType, resourceType, auxEntityType]
+    : [actorType, resourceType];
+
+  const idCount = large ? 4 : rng.int(3, 4);
+  const rawIds = useUuidIds
+    ? [CANONICAL_UUIDS[0]!, ...rng.sampleDistinct(CANONICAL_UUIDS.slice(1), idCount - 1)]
+    : ["same", ...rng.sampleDistinct(ADVERSARIAL_IDS.slice(1), idCount - 1)];
+
+  const actions = rng.bool(0.5) ? ["read", "write"] : ["read", "write", "delete"];
+  const extraStrings = rng.sampleDistinct(
+    ADVERSARIAL_STRINGS.filter((s) => !actions.includes(s)),
+    rng.int(2, 3),
+  );
+  const stringLiterals = useUuidIds
+    ? [
+        ...actions,
+        CANONICAL_UUIDS[0]!,
+        ...extraStrings.slice(0, Math.max(1, extraStrings.length - 1)),
+      ]
+    : [...actions, ...extraStrings];
+  const stringValues: GroundValue[] = [...new Set(stringLiterals)].map((value) => ({
+    kind: "string",
+    value,
+  }));
+
+  const intSource = useInt64Full ? INT64_EXTREMES : SAFE_INTS;
+  const intCount = rng.int(3, 4);
+  const intValues: GroundValue[] = rng.sampleDistinct(intSource, intCount).map((value) => ({
+    kind: "int",
+    value,
+  }));
+
+  const tsValues: GroundValue[] = rng
+    .sampleDistinct(TIMESTAMP_EPOCHS, 3)
+    .map((epochMicros, idx) => {
+      const canonical = formatUtcTimestamptz(epochMicros);
+      const iso =
+        idx === 0 && epochMicros === "0" && rng.bool(0.5)
+          ? "1970-01-01T01:00:00+01:00"
+          : idx === 1 && rng.bool(0.4)
+            ? "alias-iso"
+            : canonical;
+      return { kind: "timestamptz", epochMicros, iso };
+    });
+
+  const boolValues: GroundValue[] = [
+    { kind: "bool", value: false },
+    { kind: "bool", value: true },
+  ];
+
+  const valuesByType = new Map<string, GroundValue[]>([
+    ["string", stringValues],
+    ["int", intValues],
+    ["bool", boolValues],
+    ["timestamptz", tsValues],
+  ]);
+
+  for (const entityType of entities) {
+    valuesByType.set(
+      entityType,
+      rawIds.map((id) => ({ kind: "identity", entityType, id })),
+    );
+  }
+
+  const orderedChoices: ("int" | "string" | "timestamptz")[] = useTimestamptz
+    ? ["int", "string", "timestamptz"]
+    : ["int", "string"];
+  const orderedScalarType = rng.pick(orderedChoices);
+  const scalarType: "int" | "string" | "timestamptz" | "bool" = rng.bool(0.25)
+    ? "bool"
+    : orderedScalarType;
+
+  return {
+    entities,
+    actorType,
+    resourceType,
+    auxEntityType,
+    actions,
+    valuesByType,
+    useTimestamptz,
+    useInt64Full,
+    useSqliteDialect,
+    useUuidIds,
+    scalarType,
+    orderedScalarType,
+  };
+}
+
+function buildGlobals(rng: Prng, pool: DomainPool): SemanticBundle["declarations"]["globals"] {
+  const count = rng.int(1, 3);
+  const candidateTypes = [
+    pool.actorType,
+    pool.resourceType,
+    pool.orderedScalarType,
+    "string",
+    "bool",
+  ];
+  const chosen = rng.sampleDistinct(candidateTypes, count);
+  return chosen.map((typeName, index) => ({
+    name: `g_${index}`,
+    typeName,
+  }));
+}
+
+function buildPredicates(
+  rng: Prng,
+  pool: DomainPool,
+  level: "deductive" | "physical-sql",
+  large: boolean,
+): PredicateInfo[] {
+  const preds: PredicateInfo[] = [
+    // Primary graph relation for linear/mutual/cross-SCC recursion and self-joins.
+    { name: "edge", argTypes: [pool.actorType, pool.actorType], kind: "fact", stratum: 0 },
+    // Direct user -> document grant relation (context-eligible).
+    {
+      name: "direct",
+      argTypes: [pool.actorType, pool.resourceType],
+      kind: "fact",
+      acceptContext: true,
+      stratum: 0,
+    },
+    // Blocking relation for stratified negation and wildcard negation.
+    {
+      name: "blocked",
+      argTypes: [pool.actorType, pool.resourceType],
+      kind: "fact",
+      acceptContext: rng.bool(0.5),
+      stratum: 0,
+    },
+    // Scalar-carrying fact for comparisons (int64, timestamptz, string, bool).
+    {
+      name: "attr",
+      argTypes: [pool.resourceType, pool.orderedScalarType],
+      kind: "fact",
+      stratum: 0,
+    },
+  ];
+
+  if (pool.auxEntityType) {
+    preds.push(
+      { name: "member", argTypes: [pool.actorType, pool.auxEntityType], kind: "fact", stratum: 0 },
+      { name: "owns", argTypes: [pool.auxEntityType, pool.resourceType], kind: "fact", stratum: 0 },
+    );
+  } else {
+    preds.push({
+      name: "parent",
+      argTypes: [pool.resourceType, pool.resourceType],
+      kind: "fact",
+      stratum: 0,
+    });
+  }
+
+  if (rng.bool(0.45) || large) {
+    preds.push({
+      name: "flag",
+      argTypes: [pool.actorType, pool.scalarType],
+      kind: "fact",
+      stratum: 0,
+    });
+  }
+
+  if (level === "deductive" && rng.bool(0.2)) {
+    preds.push({
+      name: "gate",
+      argTypes: [],
+      kind: "fact",
+      acceptContext: rng.bool(0.5),
+      stratum: 0,
+    });
+  }
+
+  // Derived helpers split across strata 1 and 2 to guarantee stratification.
+  preds.push(
+    { name: "reach", argTypes: [pool.actorType, pool.actorType], kind: "derived", stratum: 1 },
+    { name: "mut_a", argTypes: [pool.actorType, pool.actorType], kind: "derived", stratum: 1 },
+    { name: "mut_b", argTypes: [pool.actorType, pool.actorType], kind: "derived", stratum: 1 },
+    {
+      name: "link",
+      argTypes: [pool.actorType, pool.resourceType],
+      kind: "derived",
+      stratum: 2,
+    },
+    {
+      name: "reach2",
+      argTypes: [pool.actorType, pool.actorType],
+      kind: "derived",
+      stratum: 2,
+    },
+  );
+
+  if (large) {
+    preds.push(
+      {
+        name: "extra_a",
+        argTypes: [pool.actorType, pool.resourceType],
+        kind: "derived",
+        stratum: 2,
+      },
+      {
+        name: "extra_b",
+        argTypes: [pool.actorType, pool.resourceType],
+        kind: "derived",
+        stratum: 2,
+      },
+    );
+  }
+
+  return preds;
+}
+
+function v(name: string, typeName: string): RuleTerm {
+  return { kind: "var", name, typeName };
+}
+
+function c(value: GroundValue): RuleTerm {
+  return { kind: "const", value };
+}
+
+function g(globalDecl: { name: string; typeName: string }): RuleTerm {
+  return { kind: "global", name: globalDecl.name, typeName: globalDecl.typeName };
+}
+
+function atom(predicate: string, terms: RuleTerm[]): ConditionAst {
+  return { kind: "atom", predicate, terms };
+}
+
+function notAtom(predicate: string, terms: RuleTerm[]): ConditionAst {
+  return { kind: "not", predicate, terms };
+}
+
+function cmp(op: ComparisonOp, left: RuleTerm, right: RuleTerm): ConditionAst {
+  return { kind: "cmp", op, left, right };
+}
+
+function andAll(items: ConditionAst[]): ConditionAst {
+  return items.length === 1 ? items[0]! : { kind: "and", items };
+}
+
+function pickValue(rng: Prng, pool: DomainPool, typeName: string): GroundValue {
+  return rng.pick(pool.valuesByType.get(typeName)!);
+}
+
+function buildHelperRules(
+  rng: Prng,
+  pool: DomainPool,
+  predicates: PredicateInfo[],
+  globals: SemanticBundle["declarations"]["globals"],
+  nextRuleId: (prefix: string) => string,
+  opts: { allowDerivedNegation: boolean; large: boolean },
+): RuleAst[] {
+  const rules: RuleAst[] = [];
+  const u0 = v("u0", pool.actorType);
+  const u1 = v("u1", pool.actorType);
+  const u2 = v("u2", pool.actorType);
+  const d0 = v("d0", pool.resourceType);
+  const d1 = v("d1", pool.resourceType);
+  const hasPred = (name: string) => predicates.some((p) => p.name === name);
+  const globalOfType = (typeName: string) => globals.find((gl) => gl.typeName === typeName);
+
+  // 1. Single-predicate linear recursion (reach)
+  const recursionMode = rng.weighted([
+    [35, "linear"],
+    [35, "mutual"],
+    [30, "both"],
+  ]);
+
+  if (recursionMode === "linear" || recursionMode === "both") {
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "reach", terms: [u0, u1] },
+      body: atom("edge", [u0, u1]),
+    });
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "reach", terms: [u0, u2] },
+      body: andAll([atom("reach", [u0, u1]), atom("edge", [u1, u2])]),
+    });
+  } else {
+    // Self-join topology without recursion
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "reach", terms: [u0, u2] },
+      body: andAll([atom("edge", [u0, u1]), atom("edge", [u1, u2])]),
+    });
+  }
+
+  // 2. 2-predicate mutual recursion in one SCC (mut_a <-> mut_b)
+  if (recursionMode === "mutual" || recursionMode === "both") {
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "mut_a", terms: [u0, u1] },
+      body: atom("edge", [u0, u1]),
+    });
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "mut_b", terms: [u0, u2] },
+      body: andAll([atom("mut_a", [u0, u1]), atom("edge", [u1, u2])]),
+    });
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "mut_a", terms: [u0, u1] },
+      body: atom("mut_b", [u0, u1]),
+    });
+  } else if (rng.bool(0.5)) {
+    // Constant / bodyless helper rule
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: {
+        predicate: "mut_a",
+        terms: [c(pickValue(rng, pool, pool.actorType)), c(pickValue(rng, pool, pool.actorType))],
+      },
+    });
+  }
+
+  // 3. Chained cross-SCC recursion (stratum 2: reach2 depends on stratum 1 reach/mut_a + stratified not)
+  const crossSeedPred = recursionMode === "mutual" ? "mut_a" : "reach";
+  const reach2BaseItems: ConditionAst[] = [atom(crossSeedPred, [u0, u1])];
+  if (rng.bool(0.5)) {
+    reach2BaseItems.push(
+      notAtom("blocked", [
+        u0,
+        rng.bool(0.6) ? { kind: "wildcard", typeName: pool.resourceType } : { kind: "wildcard" },
+      ]),
+    );
+  }
+  rules.push({
+    id: nextRuleId("rh_"),
+    head: { predicate: "reach2", terms: [u0, u1] },
+    body: andAll(reach2BaseItems),
+  });
+  if (rng.bool(0.65)) {
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "reach2", terms: [u0, u2] },
+      body: andAll([atom("reach2", [u0, u1]), atom("edge", [u1, u2])]),
+    });
+  }
+
+  // 4. Join topologies for `link(User, Document)` at stratum 2:
+  //    chain, star, diamond, disjunction (`or`), equality binding (`eq`), comparisons, negation.
+  const topology = rng.pick(["chain", "star", "diamond", "disjunction", "eq-bind"] as const);
+
+  if (topology === "chain") {
+    if (pool.auxEntityType) {
+      const m0 = v("m0", pool.auxEntityType);
+      rules.push({
+        id: nextRuleId("rh_"),
+        head: { predicate: "link", terms: [u0, d0] },
+        body: andAll([atom("member", [u0, m0]), atom("owns", [m0, d0])]),
+      });
+    } else {
+      rules.push({
+        id: nextRuleId("rh_"),
+        head: { predicate: "link", terms: [u0, d1] },
+        body: andAll([atom("direct", [u0, d0]), atom("parent", [d0, d1])]),
+      });
+    }
+  } else if (topology === "star") {
+    const items: ConditionAst[] = [atom("direct", [u0, d0]), atom("reach", [u0, u1])];
+    if (hasPred("flag")) {
+      const f0 = v("f0", pool.scalarType);
+      items.push(atom("flag", [u0, f0]));
+      items.push(cmp(rng.pick(EQ_OPS), f0, c(pickValue(rng, pool, pool.scalarType))));
+    } else {
+      items.push(cmp("neq", u0, u1));
+    }
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "link", terms: [u0, d0] },
+      body: andAll(items),
+    });
+  } else if (topology === "diamond") {
+    // Keep distinct vars <= 3 to guarantee fast Lean active-domain grounding:
+    // direct(u0, d0) AND reach(u0, u1) AND direct(u1, d0) forms a diamond over (u0 -> u1 -> d0) & (u0 -> d0)
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "link", terms: [u0, d0] },
+      body: andAll([atom("direct", [u0, d0]), atom("reach", [u0, u1]), atom("direct", [u1, d0])]),
+    });
+  } else if (topology === "disjunction") {
+    const branch1: ConditionAst = andAll([atom("direct", [u0, d0]), notAtom("blocked", [u0, d0])]);
+    const branch2Items: ConditionAst[] = [atom("reach", [u0, u1]), atom("direct", [u1, d0])];
+    if (opts.allowDerivedNegation && rng.bool(0.35)) {
+      branch2Items.push(notAtom("mut_b", [u1, u0]));
+    }
+    const branch2: ConditionAst = andAll(branch2Items);
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "link", terms: [u0, d0] },
+      body: { kind: "or", items: [branch1, branch2] },
+    });
+  } else {
+    // Equality variable binding (`eq` binding an unbound head var from a global or constant)
+    const docGlobal = globalOfType(pool.resourceType);
+    const rhs = docGlobal ? g(docGlobal) : c(pickValue(rng, pool, pool.resourceType));
+    rules.push({
+      id: nextRuleId("rh_"),
+      head: { predicate: "link", terms: [u0, d0] },
+      body: andAll([
+        atom("edge", [u0, { kind: "wildcard", typeName: pool.actorType }]),
+        cmp("eq", d0, rhs),
+      ]),
+    });
+  }
+
+  // Always include a scalar comparison rule on `attr` so lt/lte/gt/gte/eq/neq are exercised
+  const s0 = v("s0", pool.orderedScalarType);
+  const scalarGlobal = globalOfType(pool.orderedScalarType);
+  const scalarRhs = scalarGlobal
+    ? g(scalarGlobal)
+    : c(pickValue(rng, pool, pool.orderedScalarType));
+  const compOp = rng.bool(0.75) ? rng.pick(ORDERED_OPS) : rng.pick(EQ_OPS);
+  const attrBranch: ConditionAst[] = [
+    atom("direct", [u0, d0]),
+    atom("attr", [d0, s0]),
+    cmp(compOp, s0, scalarRhs),
+  ];
+  if (hasPred("gate") && rng.bool(0.6)) {
+    attrBranch.push(rng.bool(0.5) ? atom("gate", []) : notAtom("gate", []));
+  }
+  rules.push({
+    id: nextRuleId("rh_"),
+    head: { predicate: "link", terms: [u0, d0] },
+    body: andAll(attrBranch),
+  });
+
+  // Extra rules for large stress/shrinker fixtures
+  if (opts.large) {
+    for (let i = 0; i < 4; i++) {
+      rules.push({
+        id: nextRuleId("rh_"),
+        head: { predicate: i % 2 === 0 ? "extra_a" : "extra_b", terms: [u0, d0] },
+        body: andAll([
+          atom("direct", [u0, d0]),
+          cmp("neq", u0, c(pickValue(rng, pool, pool.actorType))),
+        ]),
+      });
+    }
+  }
+
+  return rules;
+}
+
+function buildAuthRules(
+  rng: Prng,
+  predicate: "allow" | "deny",
+  pool: DomainPool,
+  predicates: PredicateInfo[],
+  globals: SemanticBundle["declarations"]["globals"],
+  nextRuleId: (prefix: string) => string,
+  allowDerivedNegation: boolean,
+  count: number,
+): RuleAst[] {
+  const rules: RuleAst[] = [];
+  const u0 = v("u0", pool.actorType);
+  const u1 = v("u1", pool.actorType);
+  const d0 = v("d0", pool.resourceType);
+  const a0 = v("a0", "string");
+  const hasPred = (name: string) => predicates.some((p) => p.name === name);
+  const globalOfType = (typeName: string) => globals.find((gl) => gl.typeName === typeName);
+  const seenBodyless = new Set<string>();
+
+  for (let i = 0; i < count; i++) {
+    const actionVal: GroundValue = { kind: "string", value: rng.pick(pool.actions) };
+    let pattern =
+      i === 0 && predicate === "allow"
+        ? "link"
+        : rng.pick([
+            "link",
+            "direct-not",
+            "reach-chain",
+            "const-rule",
+            "global-eq",
+            "or-branches",
+            "attr-cmp",
+          ] as const);
+
+    if (pattern === "const-rule") {
+      // Constant / bodyless allow or deny rule, avoiding duplicate policy facts.
+      let emitted = false;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const actorVal = pickValue(rng, pool, pool.actorType);
+        const resVal = pickValue(rng, pool, pool.resourceType);
+        const actVal: GroundValue = { kind: "string", value: rng.pick(pool.actions) };
+        const key = JSON.stringify([predicate, actorVal, actVal, resVal]);
+        if (seenBodyless.has(key)) continue;
+        seenBodyless.add(key);
+        rules.push({
+          id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+          head: {
+            predicate,
+            terms: [c(actorVal), c(actVal), c(resVal)],
+          },
+        });
+        emitted = true;
+        break;
+      }
+      if (emitted) continue;
+      pattern = "link";
+    }
+
+    if (pattern === "link") {
+      const items: ConditionAst[] = [atom("link", [u0, d0])];
+      if (predicate === "allow" && rng.bool(0.5)) {
+        items.push(notAtom("blocked", [u0, d0]));
+      }
+      rules.push({
+        id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+        head: { predicate, terms: [u0, c(actionVal), d0] },
+        body: andAll(items),
+      });
+      continue;
+    }
+
+    if (pattern === "direct-not") {
+      const items: ConditionAst[] = [atom("direct", [u0, d0])];
+      if (rng.bool(0.6)) {
+        items.push(
+          notAtom("blocked", [
+            rng.bool(0.5) ? u0 : { kind: "wildcard", typeName: pool.actorType },
+            rng.bool(0.5) ? d0 : { kind: "wildcard", typeName: pool.resourceType },
+          ]),
+        );
+      } else if (allowDerivedNegation) {
+        items.push(notAtom("reach", [u0, u0]));
+      }
+      rules.push({
+        id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+        head: { predicate, terms: [u0, c(actionVal), d0] },
+        body: andAll(items),
+      });
+      continue;
+    }
+
+    if (pattern === "reach-chain") {
+      const reachPred = rng.pick(["reach", "mut_a", "reach2"]);
+      rules.push({
+        id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+        head: { predicate, terms: [u0, c(actionVal), d0] },
+        body: andAll([atom(reachPred, [u0, u1]), atom("direct", [u1, d0])]),
+      });
+      continue;
+    }
+
+    if (pattern === "global-eq") {
+      const actorGlobal = globalOfType(pool.actorType);
+      const strGlobal = globalOfType("string");
+      if (actorGlobal) {
+        rules.push({
+          id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+          head: { predicate, terms: [u0, c(actionVal), d0] },
+          body: andAll([cmp("eq", u0, g(actorGlobal)), atom("direct", [{ kind: "wildcard" }, d0])]),
+        });
+        continue;
+      }
+      if (strGlobal) {
+        rules.push({
+          id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+          head: { predicate, terms: [u0, a0, d0] },
+          body: andAll([atom("direct", [u0, d0]), cmp("eq", a0, g(strGlobal))]),
+        });
+        continue;
+      }
+      rules.push({
+        id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+        head: { predicate, terms: [u0, a0, d0] },
+        body: andAll([atom("direct", [u0, d0]), cmp("eq", a0, c(actionVal))]),
+      });
+      continue;
+    }
+
+    if (pattern === "or-branches") {
+      const b1 = atom("direct", [u0, d0]);
+      const b2 =
+        pool.auxEntityType && hasPred("member")
+          ? andAll([
+              atom("member", [u0, v("m0", pool.auxEntityType)]),
+              atom("owns", [v("m0", pool.auxEntityType), d0]),
+            ])
+          : andAll([atom("reach", [u0, u1]), atom("direct", [u1, d0])]);
+      rules.push({
+        id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+        head: { predicate, terms: [u0, c(actionVal), d0] },
+        body: { kind: "or", items: [b1, b2] },
+      });
+      continue;
+    }
+
+    // attr-cmp
+    const s0 = v("s0", pool.orderedScalarType);
+    const scalarGlobal = globalOfType(pool.orderedScalarType);
+    const rhs = scalarGlobal ? g(scalarGlobal) : c(pickValue(rng, pool, pool.orderedScalarType));
+    rules.push({
+      id: nextRuleId(predicate === "allow" ? "ra_" : "rd_"),
+      head: { predicate, terms: [u0, c(actionVal), d0] },
+      body: andAll([
+        atom("direct", [u0, d0]),
+        atom("attr", [d0, s0]),
+        cmp(rng.pick(ALL_OPS), s0, rhs),
+      ]),
+    });
+  }
+
+  return rules;
+}
+
+function buildGroundFacts(
+  rng: Prng,
+  pool: DomainPool,
+  predicates: PredicateInfo[],
+  large: boolean,
+): GroundFact[] {
+  const facts: GroundFact[] = [];
+  const cyclic = rng.bool(0.6);
+  const actors = pool.valuesByType.get(pool.actorType)!;
+
+  for (const pred of predicates) {
+    if (pred.kind !== "fact") continue;
+    if (pred.argTypes.length === 0) {
+      if (rng.bool(0.5)) facts.push({ predicate: pred.name, terms: [] });
+      continue;
+    }
+    if (pred.name === "edge") {
+      if (cyclic && actors.length >= 2) {
+        // Inject explicit 2-cycle or 3-cycle
+        facts.push({ predicate: "edge", terms: [actors[0]!, actors[1]!] });
+        facts.push({ predicate: "edge", terms: [actors[1]!, actors[0]!] });
+        if (actors.length >= 3 && rng.bool(0.6)) {
+          facts.push({ predicate: "edge", terms: [actors[1]!, actors[2]!] });
+          if (rng.bool(0.5)) facts.push({ predicate: "edge", terms: [actors[2]!, actors[0]!] });
+        }
+      } else {
+        // Pure DAG ordering over actor indices
+        for (let i = 0; i < actors.length - 1; i++) {
+          if (rng.bool(0.75)) {
+            facts.push({ predicate: "edge", terms: [actors[i]!, actors[i + 1]!] });
+          }
+        }
+      }
+      continue;
+    }
+
+    const rowCount = large ? 8 : rng.int(2, 5);
+    for (let i = 0; i < rowCount; i++) {
+      facts.push({
+        predicate: pred.name,
+        terms: pred.argTypes.map((ty) => pickValue(rng, pool, ty)),
+      });
+    }
+  }
+
+  // Intentionally include occasional duplicate ground facts to verify duplicate invariance
+  if (facts.length > 0 && rng.bool(0.5)) {
+    facts.push({ ...facts[0]! });
+  }
+  return facts;
+}
+
+function sqlTypeFor(typeName: string, pool: DomainPool, rng: Prng): string {
+  switch (typeName) {
+    case "int":
+      return pool.useSqliteDialect
+        ? "integer"
+        : pool.useInt64Full
+          ? "bigint"
+          : rng.pick(["integer", "bigint"]);
+    case "bool":
+      return "boolean";
+    case "timestamptz":
+      return pool.useSqliteDialect ? "text" : "timestamptz";
+    case "string":
+      return pool.useSqliteDialect ? "text" : rng.pick(["text", "varchar"]);
+    default:
+      // Entity columns allow mixing uuid/text/varchar only when the seed uses canonical UUIDs.
+      return pool.useSqliteDialect
+        ? "text"
+        : pool.useUuidIds
+          ? rng.pick(["uuid", "text", "varchar"])
+          : rng.pick(["text", "varchar"]);
+  }
+}
+
+function buildPhysicalData(
+  rng: Prng,
+  pool: DomainPool,
+  predicates: PredicateInfo[],
+  large: boolean,
+): {
+  tables: TableMappingDecl[];
+  physicalTables: SemanticBundle["physicalTables"];
+} {
+  const tables: TableMappingDecl[] = [];
+  const physicalTables: SemanticBundle["physicalTables"] = [];
+  const factPreds = predicates.filter((p) => p.kind === "fact");
+  const actors = pool.valuesByType.get(pool.actorType)!;
+  const cyclic = rng.bool(0.6);
+
+  for (const [pIndex, pred] of factPreds.entries()) {
+    // Multi-@table union on at least one predicate per Level 2 seed
+    const mappingCount = pIndex === 1 || (pIndex === 0 && rng.bool(0.4)) ? 2 : 1;
+
+    for (let m = 0; m < mappingCount; m++) {
+      const tableName = `tbl_${pred.name}_${m}`;
+      const mappedCols = pred.argTypes.map((termType, idx) => ({
+        column: `c${idx}`,
+        termType,
+      }));
+      const filterColType = rng.pick(["bool", "int", "string"] as const);
+      const extraFilterCol = "f_flag";
+      const nullFilterCol = "deleted_at";
+
+      const tableColumns: SemanticBundle["physicalTables"][number]["columns"] = [
+        ...mappedCols.map(({ column, termType }) => ({
+          name: column,
+          sqlType: sqlTypeFor(termType, pool, rng),
+          nullable: true,
+        })),
+        {
+          name: extraFilterCol,
+          sqlType: sqlTypeFor(filterColType, pool, rng),
+          nullable: true,
+        },
+        {
+          name: nullFilterCol,
+          sqlType: pool.useTimestamptz && !pool.useSqliteDialect ? "timestamptz" : "text",
+          nullable: true,
+        },
+      ];
+
+      const where = buildWhereClause(rng, pool, extraFilterCol, nullFilterCol, filterColType);
+      tables.push({
+        predicate: pred.name,
+        tableName,
+        columns: mappedCols,
+        ...(where ? { where } : {}),
+      });
+
+      const rows: Record<string, GroundValue | null>[] = [];
+      const rowCount = large ? 10 : rng.int(3, 6);
+
+      // Seed cycle edges on table 0 for `edge`
+      if (pred.name === "edge" && m === 0 && cyclic && actors.length >= 2) {
+        rows.push(
+          makePhysicalRow(
+            rng,
+            pool,
+            mappedCols,
+            [actors[0]!, actors[1]!],
+            extraFilterCol,
+            nullFilterCol,
+            filterColType,
+            true,
+          ),
+          makePhysicalRow(
+            rng,
+            pool,
+            mappedCols,
+            [actors[1]!, actors[0]!],
+            extraFilterCol,
+            nullFilterCol,
+            filterColType,
+            true,
+          ),
+        );
+      }
+
+      for (let r = 0; r < rowCount; r++) {
+        const tuple = pred.argTypes.map((ty) => pickValue(rng, pool, ty));
+        rows.push(
+          makePhysicalRow(
+            rng,
+            pool,
+            mappedCols,
+            tuple,
+            extraFilterCol,
+            nullFilterCol,
+            filterColType,
+            false,
+          ),
+        );
+      }
+
+      // Inject dirty rows: NULL in mapped column, NULL in @where column, omitted key, exact duplicate
+      if (mappedCols.length > 0) {
+        const dirtyMapped: Record<string, GroundValue | null> = {};
+        for (const col of mappedCols) {
+          dirtyMapped[col.column] = pickRawCell(rng, pool, col.termType);
+        }
+        dirtyMapped[mappedCols[0]!.column] = null;
+        dirtyMapped[extraFilterCol] = pickValue(rng, pool, filterColType);
+        dirtyMapped[nullFilterCol] = null;
+        rows.push(dirtyMapped);
+      }
+
+      // Omitted column row (tests absent key -> null semantics)
+      rows.push({});
+
+      // Exact duplicate row
+      if (rows.length > 0) {
+        rows.push({ ...rows[0]! });
+      }
+
+      physicalTables.push({
+        tableName,
+        columns: tableColumns,
+        rows,
+      });
+    }
+  }
+
+  return { tables, physicalTables };
+}
+
+function pickRawCell(rng: Prng, pool: DomainPool, termType: string): GroundValue {
+  const val = pickValue(rng, pool, termType);
+  if (val.kind === "identity") {
+    // Exercise both raw string coercion and cross-type identity coercion
+    const mode = rng.int(0, 2);
+    if (mode === 0) return { kind: "string", value: val.id };
+    if (mode === 1) {
+      const otherEntity = rng.pick(pool.entities);
+      return { kind: "identity", entityType: otherEntity, id: val.id };
+    }
+  }
+  return val;
+}
+
+function makePhysicalRow(
+  rng: Prng,
+  pool: DomainPool,
+  mappedCols: { column: string; termType: string }[],
+  tuple: GroundValue[],
+  extraFilterCol: string,
+  nullFilterCol: string,
+  filterColType: "bool" | "int" | "string",
+  forceNonNullMapped: boolean,
+): Record<string, GroundValue | null> {
+  const row: Record<string, GroundValue | null> = {};
+  for (const [i, col] of mappedCols.entries()) {
+    if (!forceNonNullMapped && rng.bool(0.18)) {
+      row[col.column] = null;
+      continue;
+    }
+    const val = tuple[i]!;
+    if (val.kind === "identity") {
+      const mode = rng.int(0, 2);
+      row[col.column] =
+        mode === 0
+          ? { kind: "string", value: val.id }
+          : mode === 1
+            ? { kind: "identity", entityType: rng.pick(pool.entities), id: val.id }
+            : val;
+    } else {
+      row[col.column] = val;
+    }
+  }
+  row[extraFilterCol] = rng.bool(0.25) ? null : pickValue(rng, pool, filterColType);
+  row[nullFilterCol] = rng.bool(0.55)
+    ? null
+    : pool.useTimestamptz && !pool.useSqliteDialect
+      ? pickValue(rng, pool, "timestamptz")
+      : pickValue(rng, pool, "string");
+  return row;
+}
+
+function buildWhereClause(
+  rng: Prng,
+  pool: DomainPool,
+  extraFilterCol: string,
+  nullFilterCol: string,
+  filterColType: "bool" | "int" | "string",
+): WhereAst | undefined {
+  const mode = rng.int(0, 5);
+  if (mode === 0) return undefined;
+  const cmpOp: ComparisonOp = rng.pick(EQ_OPS);
+  const cmpClause: WhereAst = {
+    kind: "cmp",
+    column: extraFilterCol,
+    op: cmpOp,
+    value: pickValue(rng, pool, filterColType),
+  };
+  const isNullClause: WhereAst = { kind: "is_null", column: nullFilterCol };
+  const isNotNullClause: WhereAst = { kind: "is_not_null", column: extraFilterCol };
+
+  switch (mode) {
+    case 1:
+      return isNullClause;
+    case 2:
+      return cmpClause;
+    case 3:
+      return { kind: "and", items: [isNullClause, cmpClause] };
+    case 4:
+      return {
+        kind: "or",
+        items: [isNullClause, { kind: "and", items: [isNotNullClause, cmpClause] }],
+      };
+    default:
+      return { kind: "or", items: [cmpClause, { kind: "is_null", column: extraFilterCol }] };
+  }
+}
+
+function buildRequests(
+  rng: Prng,
+  pool: DomainPool,
+  predicates: PredicateInfo[],
+  globals: SemanticBundle["declarations"]["globals"],
+  large: boolean,
+): BundleRequest[] {
+  const requestCount = large ? 2 : rng.int(2, 3);
+  const contextPreds = predicates.filter((p) => p.kind === "fact" && p.acceptContext);
+  const requests: BundleRequest[] = [];
+
+  for (let r = 0; r < requestCount; r++) {
+    const runtimeBindings: Record<string, GroundValue> = {};
+    for (const gl of globals) {
+      const domain = pool.valuesByType.get(gl.typeName)!;
+      // Rotate values across requests so request[1] differs from request[0]
+      runtimeBindings[gl.name] = domain[(r + rng.int(0, domain.length - 1)) % domain.length]!;
+    }
+    if (r === 1 && globals.length > 0 && requests[0]) {
+      const firstGlobal = globals[0]!;
+      const domain = pool.valuesByType.get(firstGlobal.typeName)!;
+      const prev = requests[0].runtimeBindings[firstGlobal.name]!;
+      const alt = domain.find((val) => JSON.stringify(val) !== JSON.stringify(prev));
+      if (alt) runtimeBindings[firstGlobal.name] = alt;
+    }
+
+    const contextFacts: GroundFact[] = [];
+    if (r > 0 || rng.bool(0.5)) {
+      for (const pred of contextPreds) {
+        const count = rng.int(0, 2);
+        for (let k = 0; k < count; k++) {
+          contextFacts.push({
+            predicate: pred.name,
+            terms: pred.argTypes.map((ty) => pickValue(rng, pool, ty)),
+          });
+        }
+      }
+    }
+
+    const operations = buildOperations(rng, pool, predicates);
+    requests.push({
+      id: `req_${r}`,
+      runtimeBindings,
+      contextFacts,
+      operations,
+    });
+  }
+
+  return requests;
+}
+
+function buildOperations(
+  rng: Prng,
+  pool: DomainPool,
+  predicates: PredicateInfo[],
+): BundleOperation[] {
+  const ops: BundleOperation[] = [];
+  let opIdx = 0;
+  const nextId = (prefix: string) => `${prefix}_${opIdx++}`;
+
+  const actors = pool.valuesByType.get(pool.actorType)!;
+  const docs = pool.valuesByType.get(pool.resourceType)!;
+  const action = rng.pick(pool.actions);
+  const actor = rng.pick(actors);
+
+  // 1. authorize (check two actor/resource pairs)
+  for (let i = 0; i < 2; i++) {
+    ops.push({
+      id: nextId("auth"),
+      kind: "authorize",
+      actor: rng.pick(actors),
+      action: rng.pick(pool.actions),
+      resource: rng.pick(docs),
+    });
+  }
+
+  // 2. enumerate
+  ops.push({
+    id: nextId("enum"),
+    kind: "enumerate",
+    actor,
+    action,
+    resourceType: pool.resourceType,
+  });
+
+  // 3. filter (with shuffled candidates INCLUDING duplicates and cross-type entities)
+  const filterCandidates = rng.shuffle([
+    ...docs,
+    docs[0]!,
+    actors[0]!, // cross-type entity with matching raw ID "same"
+  ]);
+  ops.push({
+    id: nextId("filt"),
+    kind: "filter",
+    actor,
+    action,
+    candidates: filterCandidates,
+  });
+
+  // 4. sql.exists (both correlated true and false)
+  const candidateDomain = rng.shuffle([...docs, docs[0]!, actors[0]!]);
+  ops.push({
+    id: nextId("sqle"),
+    kind: "sql.exists",
+    correlated: rng.bool(0.5),
+    actor,
+    action,
+    candidateDomain,
+  });
+
+  // 5. sql.enumerate
+  ops.push({
+    id: nextId("sqlen"),
+    kind: "sql.enumerate",
+    actor,
+    action,
+    resourceType: pool.resourceType,
+    candidateDomain,
+  });
+
+  // 6. query (bound, free, typed-free, and repeated-free args)
+  const queryPreds = rng.sampleDistinct(predicates, Math.min(3, predicates.length));
+  for (const pred of queryPreds) {
+    if (pred.argTypes.length === 0) {
+      ops.push({ id: nextId("qry"), kind: "query", predicate: pred.name, args: [] });
+      continue;
+    }
+    const mode = rng.int(0, 3);
+    if (mode === 0 && pred.argTypes.length === 2 && pred.argTypes[0] === pred.argTypes[1]) {
+      // Repeated free variable join: q(same, same)
+      ops.push({
+        id: nextId("qry"),
+        kind: "query",
+        predicate: pred.name,
+        args: [
+          { free: "same", typeName: pred.argTypes[0] },
+          { free: "same", typeName: pred.argTypes[1] },
+        ],
+      });
+    } else if (mode === 1) {
+      // Mixed bound + free
+      ops.push({
+        id: nextId("qry"),
+        kind: "query",
+        predicate: pred.name,
+        args: pred.argTypes.map((ty, idx) =>
+          idx === 0
+            ? { bound: pickValue(rng, pool, ty) }
+            : { free: `v${idx}`, ...(rng.bool(0.5) ? { typeName: ty } : {}) },
+        ),
+      });
+    } else if (mode === 2) {
+      // All bound (0-column tuple result)
+      ops.push({
+        id: nextId("qry"),
+        kind: "query",
+        predicate: pred.name,
+        args: pred.argTypes.map((ty) => ({ bound: pickValue(rng, pool, ty) })),
+      });
+    } else {
+      // All free
+      ops.push({
+        id: nextId("qry"),
+        kind: "query",
+        predicate: pred.name,
+        args: pred.argTypes.map((ty, idx) => ({
+          free: `v${idx}`,
+          ...(rng.bool(0.5) ? { typeName: ty } : {}),
+        })),
+      });
+    }
+  }
+
+  return ops;
+}

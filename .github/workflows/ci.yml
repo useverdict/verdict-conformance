@@ -10,8 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  lean:
+    name: Lean 4 Specification Proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            lean/verdict-spec/.lake
+          key: ${{ runner.os }}-${{ runner.arch }}-lean-${{ hashFiles('lean/verdict-spec/lean-toolchain', 'lean/verdict-spec/lakefile.toml', 'lean/verdict-spec/lake-manifest.json') }}
+      - name: Build Lean 4 specification
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd lean/verdict-spec
+          lake build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verdict-spec-bin
+          path: lean/verdict-spec/.lake/build/bin/verdict-spec
+          retention-days: 1
+
   node:
-    name: TypeScript Oracle & Harness
+    name: TypeScript Oracle, Soufflé & Fuzzer Triad
+    needs: lean
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -22,6 +49,11 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: verdict-spec-bin
+          path: lean/verdict-spec/.lake/build/bin
+      - run: chmod +x lean/verdict-spec/.lake/build/bin/verdict-spec
       - uses: actions/cache@v4
         with:
           path: ~/.local/bin
@@ -29,20 +61,3 @@ jobs:
       - run: bash scripts/ensure-souffle.sh
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: pnpm check
-
-  lean:
-    name: Lean 4 Specification Proofs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build Lean 4 specification if present
-        run: |
-          if [ -f lean/verdict-spec/lean-toolchain ]; then
-            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-            export PATH="$HOME/.elan/bin:$PATH"
-            cd lean/verdict-spec
-            lake build
-          else
-            echo "lean/verdict-spec not yet initialized"
-          fi
