@@ -1,0 +1,316 @@
+import { expect, test } from "vitest";
+import { compareGroundValues } from "../src/index.js";
+
+test("orders signed integers numerically", () => {
+  expect(
+    compareGroundValues(
+      { kind: "int", value: "-9223372036854775808" },
+      { kind: "int", value: "9223372036854775807" },
+    ),
+  ).toBeLessThan(0);
+});
+
+import { evaluateBundle, projectTables, validateSemanticBundle } from "../src/index.js";
+import type { GroundValue, RuleTerm, SemanticBundle, ConditionAst, RuleAst } from "../src/index.js";
+import { spawnSync } from "node:child_process";
+
+const entity = (id: string): GroundValue => ({ kind: "identity", entityType: "Node", id });
+const str = (value: string): GroundValue => ({ kind: "string", value });
+const variable = (name: string): RuleTerm => ({ kind: "var", name, typeName: "Node" });
+const constant = (value: GroundValue): RuleTerm => ({ kind: "const", value });
+const atom = (predicate: string, ...terms: RuleTerm[]): ConditionAst => ({
+  kind: "atom",
+  predicate,
+  terms,
+});
+const and = (...items: ConditionAst[]): ConditionAst => ({ kind: "and", items });
+const rule = (predicate: string, terms: RuleTerm[], body?: ConditionAst): RuleAst => ({
+  id: predicate,
+  head: { predicate, terms },
+  body,
+});
+const x = variable("x"),
+  y = variable("y"),
+  z = variable("z");
+function fixture(): SemanticBundle {
+  return {
+    version: 1,
+    seed: "test",
+    level: "deductive",
+    capabilities: ["core-deductive"],
+    declarations: {
+      entities: ["Node"],
+      predicates: [
+        { name: "edge", argTypes: ["Node", "Node"], kind: "fact", acceptContext: true },
+        { name: "reach", argTypes: ["Node", "Node"], kind: "derived" },
+        { name: "step", argTypes: ["Node", "Node"], kind: "derived" },
+        { name: "blocked", argTypes: ["Node", "Node"], kind: "fact" },
+      ],
+      globals: [],
+      tables: [],
+    },
+    rules: {
+      helpers: [
+        rule("reach", [x, y], atom("edge", x, y)),
+        rule("step", [x, z], and(atom("reach", x, y), atom("edge", y, z))),
+        rule("reach", [x, y], atom("step", x, y)),
+      ],
+      allows: [
+        rule(
+          "allow",
+          [x, constant(str("read")), y],
+          and(atom("reach", x, y), {
+            kind: "not",
+            predicate: "blocked",
+            terms: [y, { kind: "wildcard" }],
+          }),
+        ),
+      ],
+      denies: [rule("deny", [constant(entity("a")), constant(str("read")), constant(entity("a"))])],
+    },
+    renderedPolicyVd: "",
+    groundFacts: [
+      { predicate: "edge", terms: [entity("a"), entity("b")] },
+      { predicate: "edge", terms: [entity("b"), entity("a")] },
+      { predicate: "edge", terms: [entity("b"), entity("c")] },
+      { predicate: "blocked", terms: [entity("c"), entity("a")] },
+    ],
+    physicalTables: [],
+    requests: [
+      {
+        id: "r",
+        runtimeBindings: {},
+        contextFacts: [],
+        operations: [
+          {
+            id: "q",
+            kind: "query",
+            predicate: "reach",
+            args: [{ bound: entity("a") }, { free: "resource" }],
+          },
+          {
+            id: "enum",
+            kind: "enumerate",
+            actor: entity("a"),
+            action: "read",
+            resourceType: "Node",
+          },
+          { id: "a", kind: "authorize", actor: entity("a"), action: "read", resource: entity("a") },
+          {
+            id: "f",
+            kind: "filter",
+            actor: entity("a"),
+            action: "read",
+            candidates: [entity("b"), entity("c"), entity("b"), entity("a")],
+          },
+          {
+            id: "s",
+            kind: "sql.exists",
+            correlated: true,
+            actor: entity("a"),
+            action: "read",
+            candidateDomain: [entity("c"), entity("b"), entity("b")],
+          },
+        ],
+      },
+    ],
+  };
+}
+test("closes cyclic mutual recursion across strata and applies wildcard negation and deny dominance", () => {
+  const results = evaluateBundle(fixture())[0]!.operations.map((o) => o.result);
+  expect(results).toEqual([
+    { kind: "tuples", tuples: [[entity("a")], [entity("b")], [entity("c")]] },
+    { kind: "values", values: [entity("b")] },
+    { kind: "boolean", value: false },
+    { kind: "values", values: [entity("b"), entity("b")] },
+    { kind: "values", values: [entity("b")] },
+  ]);
+});
+test("projects entity cells, filters NULL and where conditions, and deduplicates rows", () => {
+  const bundle = fixture();
+  bundle.level = "physical-sql";
+  bundle.declarations.tables = [
+    {
+      predicate: "edge",
+      tableName: "links",
+      columns: [
+        { column: "src", termType: "Node" },
+        { column: "dst", termType: "Node" },
+      ],
+      where: { kind: "cmp", column: "active", op: "eq", value: { kind: "bool", value: true } },
+    },
+  ];
+  const row = {
+    src: str("a"),
+    dst: { kind: "identity", entityType: "Other", id: "b" } as GroundValue,
+    active: { kind: "bool", value: true } as GroundValue,
+  };
+  bundle.physicalTables = [
+    {
+      tableName: "links",
+      columns: ["src", "dst", "active"].map((name) => ({ name, sqlType: "text", nullable: true })),
+      rows: [
+        row,
+        row,
+        { ...row, dst: null },
+        { ...row, active: null },
+        { ...row, active: { kind: "bool", value: false } },
+      ],
+    },
+  ];
+  expect(projectTables(bundle)).toEqual([{ predicate: "edge", terms: [entity("a"), entity("b")] }]);
+});
+test("binds equality and isolates requests with context facts", () => {
+  const bundle = fixture();
+  bundle.rules.helpers.push(
+    rule(
+      "reach",
+      [x, y],
+      and({ kind: "cmp", op: "eq", left: y, right: constant(entity("d")) }, atom("edge", x, y)),
+    ),
+  );
+  bundle.requests.push({
+    ...bundle.requests[0]!,
+    id: "second",
+    contextFacts: [{ predicate: "edge", terms: [entity("a"), entity("d")] }],
+  });
+  const results = evaluateBundle(bundle);
+  expect(results[0]!.operations[0]!.result).toEqual({
+    kind: "tuples",
+    tuples: [[entity("a")], [entity("b")], [entity("c")]],
+  });
+  expect(results[1]!.operations[0]!.result).toEqual({
+    kind: "tuples",
+    tuples: [[entity("a")], [entity("b")], [entity("c")], [entity("d")]],
+  });
+});
+test("compares timestamps by epoch and strings by UTF-8 bytes", () => {
+  expect(
+    compareGroundValues(
+      { kind: "timestamptz", epochMicros: "-1", iso: "z" },
+      { kind: "timestamptz", epochMicros: "1", iso: "a" },
+    ),
+  ).toBeLessThan(0);
+  expect(compareGroundValues(str("\uE000"), str("\u{10000}"))).toBeLessThan(0);
+});
+test("rejects negative cycles and out-of-range integers", () => {
+  const bundle = fixture();
+  bundle.rules.helpers.push(
+    rule(
+      "reach",
+      [x, y],
+      and(atom("edge", x, y), { kind: "not", predicate: "reach", terms: [x, y] }),
+    ),
+  );
+  expect(() => validateSemanticBundle(bundle)).toThrow("Unstratified");
+  bundle.rules.helpers.pop();
+  bundle.groundFacts[0]!.terms[0] = { kind: "int", value: "9223372036854775808" };
+  expect(() => validateSemanticBundle(bundle)).toThrow("int64");
+});
+test("stdio returns one response per line and continues after an invalid bundle", () => {
+  const bundle = fixture();
+  const worker = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "--stdio"], {
+    input:
+      JSON.stringify({ id: "bad", bundle: {} }) +
+      "\n" +
+      JSON.stringify({ id: "good", bundle }) +
+      "\n",
+    encoding: "utf8",
+    cwd: new URL("../", import.meta.url),
+  });
+  expect(worker.status, worker.stderr).toBe(0);
+  expect(worker.stdout, worker.stderr).not.toBe("");
+  const responses = worker.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(responses).toEqual([
+    { id: "bad", ok: false, error: { code: "INVALID_BUNDLE", message: "Invalid bundle header" } },
+    { id: "good", ok: true, requests: evaluateBundle(bundle) },
+  ]);
+});
+
+test.each([
+  [
+    "entities string",
+    (bundle: SemanticBundle) => Object.assign(bundle.declarations, { entities: "Node" }),
+    "Invalid entities",
+  ],
+  [
+    "array bindings",
+    (bundle: SemanticBundle) => Object.assign(bundle.requests[0]!, { runtimeBindings: [] }),
+    "Invalid runtime bindings",
+  ],
+  [
+    "null body",
+    (bundle: SemanticBundle) => Object.assign(bundle.rules.denies[0]!, { body: null }),
+    "Invalid condition",
+  ],
+  [
+    "non-object row",
+    (bundle: SemanticBundle) =>
+      Object.assign(bundle, {
+        level: "physical-sql",
+        groundFacts: [],
+        physicalTables: [{ tableName: "links", columns: [], rows: [42] }],
+      }),
+    "Invalid table row",
+  ],
+  [
+    "missing rule group",
+    (bundle: SemanticBundle) => Reflect.deleteProperty(bundle.rules, "denies"),
+    "Invalid rule groups",
+  ],
+  [
+    "mixed levels",
+    (bundle: SemanticBundle) =>
+      Object.assign(bundle, { physicalTables: [{ tableName: "links", columns: [], rows: [] }] }),
+    "Invalid deductive bundle",
+  ],
+  [
+    "duplicate tables",
+    (bundle: SemanticBundle) =>
+      Object.assign(bundle, {
+        level: "physical-sql",
+        groundFacts: [],
+        physicalTables: [
+          { tableName: "links", columns: [], rows: [] },
+          { tableName: "links", columns: [], rows: [] },
+        ],
+      }),
+    "Duplicate table name",
+  ],
+] as const)("rejects malformed wire shape: %s", (_name, mutate, message) => {
+  const bundle = fixture();
+  mutate(bundle);
+  expect(() => validateSemanticBundle(bundle)).toThrow(message);
+});
+
+test("rejects conflicting variable types across a rule head and body", () => {
+  const bundle = fixture();
+  bundle.declarations.predicates.push({ name: "numbers", argTypes: ["int"], kind: "fact" });
+  bundle.rules.helpers.push(
+    rule(
+      "reach",
+      [x, y],
+      and(atom("edge", x, y), atom("numbers", { kind: "var", name: "x", typeName: "int" })),
+    ),
+  );
+  expect(() => validateSemanticBundle(bundle)).toThrow("Conflicting variable type");
+});
+
+test.each([
+  ["eq", str("1"), { kind: "int", value: "1" }, "Comparison operand types must match"],
+  ["neq", str("1"), { kind: "int", value: "1" }, "Comparison operand types must match"],
+  ["lt", entity("a"), entity("b"), "Invalid ordering comparison type"],
+  [
+    "gte",
+    { kind: "bool", value: true },
+    { kind: "bool", value: false },
+    "Invalid ordering comparison type",
+  ],
+] as const)("rejects invalid comparison %s", (op, left, right, message) => {
+  const bundle = fixture();
+  bundle.rules.denies[0]!.body = { kind: "cmp", op, left: constant(left), right: constant(right) };
+  expect(() => validateSemanticBundle(bundle)).toThrow(message);
+});

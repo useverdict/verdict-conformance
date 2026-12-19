@@ -1,0 +1,447 @@
+import { branches, ready } from "./conditions.js";
+import { valueType } from "./canonical.js";
+import type {
+  ConditionAst,
+  GroundValue,
+  RuleAst,
+  RuleTerm,
+  SemanticBundle,
+  WhereAst,
+} from "./types.js";
+
+function requireValid(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function isObject(value: unknown): boolean {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function int64(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    /^-?[0-9]+$/.test(value) &&
+    BigInt(value) >= -(2n ** 63n) &&
+    BigInt(value) < 2n ** 63n
+  );
+}
+
+function validateValue(value: GroundValue): void {
+  requireValid(isObject(value), "Invalid ground value");
+  switch (value.kind) {
+    case "identity":
+      requireValid(
+        typeof value.entityType === "string" && typeof value.id === "string",
+        "Invalid identity",
+      );
+      break;
+    case "string":
+      requireValid(typeof value.value === "string", "Invalid string");
+      break;
+    case "bool":
+      requireValid(typeof value.value === "boolean", "Invalid boolean");
+      break;
+    case "int":
+      requireValid(int64(value.value), "Invalid int64");
+      break;
+    case "timestamptz":
+      requireValid(int64(value.epochMicros) && typeof value.iso === "string", "Invalid timestamp");
+      break;
+    default:
+      throw new Error("Unknown ground value kind");
+  }
+}
+
+function dependencies(
+  condition: ConditionAst | undefined,
+): { predicate: string; negative: boolean }[] {
+  if (!condition) return [];
+  switch (condition.kind) {
+    case "atom":
+    case "not":
+      return [{ predicate: condition.predicate, negative: condition.kind === "not" }];
+    case "and":
+    case "or":
+      return condition.items.flatMap(dependencies);
+    case "cmp":
+      return [];
+    default:
+      throw new Error("Unknown condition kind");
+  }
+}
+
+/** Compute minimal predicate strata and reject cycles containing a negative edge. */
+export function strataFor(rules: RuleAst[]): Map<string, number> {
+  const strata = new Map<string, number>();
+  const edges = rules.flatMap((rule) => {
+    strata.set(rule.head.predicate, 0);
+    return dependencies(rule.body).map((dep) => ({ head: rule.head.predicate, ...dep }));
+  });
+  for (const edge of edges) if (!strata.has(edge.predicate)) strata.set(edge.predicate, 0);
+  for (let i = 0; i <= strata.size; i++) {
+    let changed = false;
+    for (const edge of edges) {
+      const minimum = strata.get(edge.predicate)! + Number(edge.negative);
+      if (strata.get(edge.head)! < minimum) {
+        strata.set(edge.head, minimum);
+        changed = true;
+      }
+    }
+    if (!changed) return strata;
+  }
+  throw new Error("Unstratified negation");
+}
+
+/** Reject malformed bundles and invalid references before evaluating requests. */
+export function validateSemanticBundle(input: unknown): asserts input is SemanticBundle {
+  const bundle = input as SemanticBundle;
+  requireValid(
+    isObject(bundle) &&
+      bundle.version === 1 &&
+      typeof bundle.seed === "string" &&
+      ["deductive", "physical-sql"].includes(bundle.level),
+    "Invalid bundle header",
+  );
+  requireValid(
+    Array.isArray(bundle.capabilities) &&
+      bundle.capabilities.every((flag) =>
+        [
+          "core-deductive",
+          "core-mapped-pg",
+          "core-mapped-sqlite",
+          "pg-stdsql",
+          "aot-specialized",
+          "aot-shared",
+          "sql-inline",
+          "correlated",
+          "timestamptz",
+          "int64-full",
+        ].includes(flag),
+      ),
+    "Invalid capabilities",
+  );
+  requireValid(typeof bundle.renderedPolicyVd === "string", "Invalid rendered policy");
+  requireValid(isObject(bundle.declarations), "Invalid declarations");
+  const { entities, predicates, globals, tables } = bundle.declarations;
+  requireValid(
+    Array.isArray(entities) && entities.every((entity) => typeof entity === "string"),
+    "Invalid entities",
+  );
+  requireValid(Array.isArray(predicates) && predicates.every(isObject), "Invalid predicates");
+  requireValid(Array.isArray(globals) && globals.every(isObject), "Invalid globals");
+  requireValid(Array.isArray(tables) && tables.every(isObject), "Invalid table mappings");
+  requireValid(Array.isArray(bundle.groundFacts), "Invalid ground facts");
+  requireValid(Array.isArray(bundle.physicalTables), "Invalid physical tables");
+  requireValid(Array.isArray(bundle.requests), "Invalid requests");
+  if (bundle.level === "deductive") {
+    requireValid(
+      tables.length === 0 && bundle.physicalTables.length === 0,
+      "Invalid deductive bundle",
+    );
+  } else {
+    requireValid(bundle.groundFacts.length === 0, "Invalid physical-sql bundle");
+  }
+  const types = new Set(["string", "int", "bool", "timestamptz", ...entities]);
+  const pred = new Map(predicates.map((p) => [p.name, p]));
+  const globalTypes = new Map(globals.map((g) => [g.name, g.typeName]));
+  requireValid(
+    pred.size === predicates.length && globalTypes.size === globals.length,
+    "Duplicate declaration",
+  );
+  for (const p of predicates)
+    requireValid(
+      typeof p.name === "string" &&
+        ["fact", "derived"].includes(p.kind) &&
+        Array.isArray(p.argTypes) &&
+        p.argTypes.every((t) => types.has(t)) &&
+        (p.acceptContext === undefined || typeof p.acceptContext === "boolean"),
+      "Invalid predicate declaration",
+    );
+  for (const g of globals)
+    requireValid(typeof g.name === "string" && types.has(g.typeName), "Invalid global declaration");
+  const variableTypes = new Map<string, string>();
+  const checkTerm = (term: RuleTerm): string | undefined => {
+    requireValid(isObject(term), "Invalid rule term");
+    switch (term.kind) {
+      case "const":
+        validateValue(term.value);
+        return valueType(term.value);
+      case "global":
+        requireValid(
+          typeof term.name === "string" &&
+            typeof term.typeName === "string" &&
+            globalTypes.get(term.name) === term.typeName,
+          "Invalid global reference",
+        );
+        return term.typeName;
+      case "var":
+        requireValid(typeof term.name === "string" && types.has(term.typeName), "Invalid variable");
+        requireValid(
+          !variableTypes.has(term.name) || variableTypes.get(term.name) === term.typeName,
+          "Conflicting variable type",
+        );
+        variableTypes.set(term.name, term.typeName);
+        return term.typeName;
+      case "wildcard":
+        requireValid(term.typeName === undefined || types.has(term.typeName), "Invalid wildcard");
+        return term.typeName;
+      default:
+        throw new Error("Unknown term kind");
+    }
+  };
+  const checkAtom = (predicate: string, terms: RuleTerm[]) => {
+    requireValid(typeof predicate === "string" && Array.isArray(terms), "Invalid atom");
+    const actual = terms.map(checkTerm);
+    if (predicate === "allow" || predicate === "deny") {
+      requireValid(
+        actual.length === 3 &&
+          actual[1] === "string" &&
+          entities.includes(actual[0]!) &&
+          entities.includes(actual[2]!),
+        "Invalid authorization atom",
+      );
+    } else {
+      const declaration = pred.get(predicate);
+      requireValid(
+        declaration &&
+          actual.length === declaration.argTypes.length &&
+          actual.every((type, i) => type === undefined || type === declaration.argTypes[i]),
+        "Invalid predicate reference",
+      );
+    }
+  };
+  const checkOp = (op: string) =>
+    requireValid(["eq", "neq", "lt", "lte", "gt", "gte"].includes(op), "Invalid comparison");
+  const checkCondition = (condition: ConditionAst): void => {
+    requireValid(isObject(condition), "Invalid condition");
+    switch (condition.kind) {
+      case "atom":
+      case "not":
+        checkAtom(condition.predicate, condition.terms);
+        break;
+      case "cmp": {
+        checkOp(condition.op);
+        const left = checkTerm(condition.left);
+        const right = checkTerm(condition.right);
+        requireValid(left !== undefined && left === right, "Comparison operand types must match");
+        if (condition.op !== "eq" && condition.op !== "neq") {
+          requireValid(
+            ["int", "timestamptz", "string"].includes(left),
+            "Invalid ordering comparison type",
+          );
+        }
+        break;
+      }
+      case "and":
+      case "or":
+        requireValid(Array.isArray(condition.items), "Invalid condition items");
+        condition.items.forEach(checkCondition);
+        break;
+      default:
+        throw new Error("Unknown condition");
+    }
+  };
+  requireValid(
+    isObject(bundle.rules) &&
+      Object.keys(bundle.rules).length === 3 &&
+      ["helpers", "allows", "denies"].every((group) => Object.hasOwn(bundle.rules, group)),
+    "Invalid rule groups",
+  );
+  for (const [group, rules] of Object.entries(bundle.rules)) {
+    requireValid(
+      ["helpers", "allows", "denies"].includes(group) && Array.isArray(rules),
+      "Invalid rule group",
+    );
+    for (const rule of rules as RuleAst[]) {
+      variableTypes.clear();
+      requireValid(
+        isObject(rule) &&
+          typeof rule.id === "string" &&
+          isObject(rule.head) &&
+          Array.isArray(rule.head.terms) &&
+          rule.head.terms.every((t) => isObject(t) && t.kind !== "wildcard"),
+        "Invalid rule head",
+      );
+      requireValid(
+        group === "helpers"
+          ? pred.get(rule.head.predicate)?.kind === "derived"
+          : rule.head.predicate === (group === "allows" ? "allow" : "deny"),
+        "Invalid rule head predicate",
+      );
+      checkAtom(rule.head.predicate, rule.head.terms);
+      if (rule.body !== undefined) checkCondition(rule.body);
+      for (const branch of branches(rule.body)) {
+        const boundNames = new Set<string>();
+        const bound = (term: RuleTerm) =>
+          term.kind === "const" ||
+          term.kind === "global" ||
+          (term.kind === "var" && boundNames.has(term.name));
+        const pending = [...branch];
+        while (pending.length) {
+          const index = pending.findIndex((item) => ready(item, bound));
+          requireValid(index >= 0, "Unsafe rule body");
+          const item = pending.splice(index, 1)[0]!;
+          const terms =
+            item.kind === "atom"
+              ? item.terms
+              : item.kind === "cmp" && item.op === "eq"
+                ? [item.left, item.right]
+                : [];
+          for (const term of terms) if (term.kind === "var") boundNames.add(term.name);
+        }
+        requireValid(rule.head.terms.every(bound), "Unsafe rule head");
+      }
+    }
+  }
+  strataFor([...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies]);
+  const checkFact = (fact: SemanticBundle["groundFacts"][number], context: boolean) => {
+    requireValid(isObject(fact) && Array.isArray(fact.terms), "Invalid fact");
+    const declaration = pred.get(fact.predicate);
+    requireValid(
+      declaration?.kind === "fact" && (!context || declaration.acceptContext === true),
+      "Invalid fact predicate",
+    );
+    checkAtom(
+      fact.predicate,
+      fact.terms.map((value) => ({ kind: "const", value })),
+    );
+  };
+  bundle.groundFacts.forEach((fact) => checkFact(fact, false));
+  const checkWhere = (where: WhereAst, columns: Set<string>): void => {
+    requireValid(isObject(where), "Invalid where condition");
+    switch (where.kind) {
+      case "and":
+      case "or":
+        requireValid(Array.isArray(where.items), "Invalid where items");
+        where.items.forEach((item) => checkWhere(item, columns));
+        break;
+      case "cmp":
+        checkOp(where.op);
+        validateValue(where.value);
+        requireValid(columns.has(where.column), "Unknown where column");
+        break;
+      case "is_null":
+      case "is_not_null":
+        requireValid(columns.has(where.column), "Unknown where column");
+        break;
+      default:
+        throw new Error("Unknown where condition");
+    }
+  };
+  const tableNames = new Set<string>();
+  for (const table of bundle.physicalTables) {
+    requireValid(
+      isObject(table) &&
+        typeof table.tableName === "string" &&
+        Array.isArray(table.columns) &&
+        Array.isArray(table.rows),
+      "Invalid table",
+    );
+    requireValid(!tableNames.has(table.tableName), "Duplicate table name");
+    tableNames.add(table.tableName);
+    for (const column of table.columns)
+      requireValid(
+        isObject(column) &&
+          typeof column.name === "string" &&
+          typeof column.sqlType === "string" &&
+          typeof column.nullable === "boolean",
+        "Invalid column",
+      );
+    for (const row of table.rows) {
+      requireValid(isObject(row), "Invalid table row");
+      for (const cell of Object.values(row)) if (cell !== null) validateValue(cell);
+    }
+  }
+  for (const mapping of tables) {
+    const declaration = pred.get(mapping.predicate);
+    requireValid(
+      declaration?.kind === "fact" &&
+        typeof mapping.tableName === "string" &&
+        Array.isArray(mapping.columns) &&
+        mapping.columns.length === declaration.argTypes.length &&
+        mapping.columns.every(
+          (c, i) =>
+            isObject(c) && typeof c.column === "string" && c.termType === declaration.argTypes[i],
+        ),
+      "Invalid table mapping",
+    );
+    const table = bundle.physicalTables.find((t) => t.tableName === mapping.tableName);
+    requireValid(table, "Unknown mapped table");
+    const columns = new Set(table.columns.map((c) => c.name));
+    requireValid(
+      mapping.columns.every((c) => columns.has(c.column)),
+      "Unknown mapped column",
+    );
+    if (mapping.where !== undefined) checkWhere(mapping.where, columns);
+  }
+  for (const request of bundle.requests) {
+    requireValid(isObject(request) && typeof request.id === "string", "Invalid request ID");
+    requireValid(isObject(request.runtimeBindings), "Invalid runtime bindings");
+    requireValid(Array.isArray(request.contextFacts), "Invalid context facts");
+    requireValid(Array.isArray(request.operations), "Invalid operations");
+    for (const [name, value] of Object.entries(request.runtimeBindings)) {
+      validateValue(value);
+      requireValid(globalTypes.get(name) === valueType(value), "Invalid runtime binding");
+    }
+    for (const [name] of globalTypes)
+      requireValid(Object.hasOwn(request.runtimeBindings, name), "Missing global binding");
+    request.contextFacts.forEach((fact) => checkFact(fact, true));
+    for (const operation of request.operations) {
+      requireValid(isObject(operation) && typeof operation.id === "string", "Invalid operation ID");
+      if (operation.kind === "query") {
+        const declaration = pred.get(operation.predicate);
+        requireValid(
+          declaration &&
+            Array.isArray(operation.args) &&
+            operation.args.length === declaration.argTypes.length,
+          "Invalid query predicate",
+        );
+        operation.args.forEach((arg, i) => {
+          requireValid(
+            isObject(arg) && Object.hasOwn(arg, "bound") !== Object.hasOwn(arg, "free"),
+            "Invalid query argument",
+          );
+          if ("bound" in arg) {
+            validateValue(arg.bound);
+            requireValid(
+              valueType(arg.bound) === declaration.argTypes[i],
+              "Invalid bound query type",
+            );
+          } else
+            requireValid(
+              typeof arg.free === "string" &&
+                (arg.typeName === undefined || arg.typeName === declaration.argTypes[i]),
+              "Invalid query variable",
+            );
+        });
+        continue;
+      }
+      requireValid(typeof operation.action === "string", "Invalid action");
+      validateValue(operation.actor);
+      switch (operation.kind) {
+        case "authorize":
+          validateValue(operation.resource);
+          break;
+        case "enumerate":
+          requireValid(entities.includes(operation.resourceType), "Invalid resource type");
+          break;
+        case "filter":
+          requireValid(Array.isArray(operation.candidates), "Invalid candidates");
+          operation.candidates.forEach(validateValue);
+          break;
+        case "sql.exists":
+          requireValid(typeof operation.correlated === "boolean", "Invalid correlated flag");
+          requireValid(Array.isArray(operation.candidateDomain), "Invalid candidate domain");
+          operation.candidateDomain.forEach(validateValue);
+          break;
+        case "sql.enumerate":
+          requireValid(entities.includes(operation.resourceType), "Invalid resource type");
+          requireValid(Array.isArray(operation.candidateDomain), "Invalid candidate domain");
+          operation.candidateDomain.forEach(validateValue);
+          break;
+        default:
+          throw new Error("Unknown operation");
+      }
+    }
+  }
+}

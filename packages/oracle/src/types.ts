@@ -1,0 +1,114 @@
+export type CapabilityFlag =
+  | "core-deductive"
+  | "core-mapped-pg"
+  | "core-mapped-sqlite"
+  | "pg-stdsql"
+  | "aot-specialized"
+  | "aot-shared"
+  | "sql-inline"
+  | "correlated"
+  | "timestamptz"
+  | "int64-full";
+export type GroundValue =
+  | { kind: "identity"; entityType: string; id: string }
+  | { kind: "string"; value: string }
+  | { kind: "int"; value: string }
+  | { kind: "bool"; value: boolean }
+  | { kind: "timestamptz"; epochMicros: string; iso: string };
+export type RuleTerm =
+  | { kind: "var"; name: string; typeName: string }
+  | { kind: "wildcard"; typeName?: string }
+  | { kind: "const"; value: GroundValue }
+  | { kind: "global"; name: string; typeName: string };
+export type ComparisonOp = "eq" | "neq" | "lt" | "lte" | "gt" | "gte";
+export type ConditionAst =
+  | { kind: "atom"; predicate: string; terms: RuleTerm[] }
+  | { kind: "not"; predicate: string; terms: RuleTerm[] }
+  | { kind: "cmp"; op: ComparisonOp; left: RuleTerm; right: RuleTerm }
+  | { kind: "and"; items: ConditionAst[] }
+  | { kind: "or"; items: ConditionAst[] };
+export type RuleAst = {
+  id: string;
+  head: { predicate: string; terms: RuleTerm[] };
+  body?: ConditionAst;
+};
+export type WhereAst =
+  | { kind: "is_null"; column: string }
+  | { kind: "is_not_null"; column: string }
+  | { kind: "cmp"; column: string; op: ComparisonOp; value: GroundValue }
+  | { kind: "and"; items: WhereAst[] }
+  | { kind: "or"; items: WhereAst[] };
+export type TableMappingDecl = {
+  predicate: string;
+  tableName: string;
+  columns: { column: string; termType: string }[];
+  where?: WhereAst;
+};
+export type GroundFact = { predicate: string; terms: GroundValue[] };
+export type SemanticBundle = {
+  version: 1;
+  seed: string;
+  level: "deductive" | "physical-sql";
+  capabilities: CapabilityFlag[];
+  declarations: {
+    entities: string[];
+    predicates: {
+      name: string;
+      argTypes: string[];
+      kind: "fact" | "derived";
+      acceptContext?: boolean;
+    }[];
+    globals: { name: string; typeName: string }[];
+    tables: TableMappingDecl[];
+  };
+  rules: { helpers: RuleAst[]; allows: RuleAst[]; denies: RuleAst[] };
+  renderedPolicyVd: string;
+  groundFacts: GroundFact[];
+  physicalTables: {
+    tableName: string;
+    columns: { name: string; sqlType: string; nullable: boolean }[];
+    rows: Record<string, GroundValue | null>[];
+  }[];
+  requests: BundleRequest[];
+};
+export type BundleRequest = {
+  id: string;
+  runtimeBindings: Record<string, GroundValue>;
+  contextFacts: GroundFact[];
+  operations: BundleOperation[];
+};
+export type BundleOperation =
+  | { id: string; kind: "authorize"; actor: GroundValue; action: string; resource: GroundValue }
+  | { id: string; kind: "enumerate"; actor: GroundValue; action: string; resourceType: string }
+  | { id: string; kind: "filter"; actor: GroundValue; action: string; candidates: GroundValue[] }
+  | {
+      id: string;
+      kind: "sql.exists";
+      correlated: boolean;
+      actor: GroundValue;
+      action: string;
+      candidateDomain: GroundValue[];
+    }
+  | {
+      id: string;
+      kind: "sql.enumerate";
+      actor: GroundValue;
+      action: string;
+      resourceType: string;
+      candidateDomain: GroundValue[];
+    }
+  | {
+      id: string;
+      kind: "query";
+      predicate: string;
+      args: ({ bound: GroundValue } | { free: string; typeName?: string })[];
+    };
+export type OperationResult =
+  | { kind: "boolean"; value: boolean }
+  | { kind: "values"; values: GroundValue[] }
+  | { kind: "tuples"; tuples: GroundValue[][] };
+export type RequestResult = { id: string; operations: { id: string; result: OperationResult }[] };
+export type WorkerRequest = { id: string; bundle: SemanticBundle };
+export type WorkerResponse =
+  | { id: string; ok: true; requests: RequestResult[] }
+  | { id: string; ok: false; error: { code: string; message: string } };
