@@ -5,12 +5,19 @@ import type {
   RuleAst,
   RuleTerm,
   SemanticBundle,
+  WhereAst,
 } from "@useverdict/oracle";
 
 /** Supported Level 1 execution backends in the TypeScript conformance worker. */
 export type TsLevel1Backend = "sqlite-split" | "postgres-1to1";
 
-/** Result of checking whether a SemanticBundle is within `@useverdict/*@0.3.0-alpha.0` Level 1 bounds. */
+/** Supported Level 2 execution backends in the TypeScript conformance worker. */
+export type TsLevel2Backend = "postgres-mapped" | "sqlite-mapped";
+
+/** All supported execution backends in the TypeScript conformance worker. */
+export type TsBackend = TsLevel1Backend | TsLevel2Backend;
+
+/** Result of checking whether a SemanticBundle is within `@useverdict/*@0.3.0-alpha.0` bounds. */
 export type CapabilitySupportResult = {
   readonly supported: boolean;
   readonly reason?: string;
@@ -37,6 +44,26 @@ export const TS_LEVEL1_SUPPORTED_CAPABILITIES: readonly CapabilityFlag[] = Objec
 ]);
 
 /**
+ * Capability flags supported by `@useverdict/*@0.3.0-alpha.0` on Level 2 (`level === "physical-sql"`).
+ *
+ * - `core-mapped-pg`: mapped `@database("postgres")` policies via `@useverdict/postgres`.
+ * - `core-mapped-sqlite`: mapped `@database("sqlite")` policies via `@useverdict/sqlite`.
+ * - `correlated` and `int64-full`: same support as Level 1.
+ *
+ * Not supported in `@useverdict/*@0.3.0-alpha.0`:
+ * - `timestamptz` scalar declarations/values or `"timestamptz"`/`"timestamptz:s"`/`"timestamptz:ms"`
+ *   mapped `@table` columns.
+ * - 0-arity or >3-arity predicates.
+ * - Negation of derived predicates under the `authorization` profile (`fact_only` negation).
+ */
+export const TS_LEVEL2_SUPPORTED_CAPABILITIES: readonly CapabilityFlag[] = Object.freeze([
+  "core-mapped-pg",
+  "core-mapped-sqlite",
+  "correlated",
+  "int64-full",
+]);
+
+/**
  * Check whether a SemanticBundle falls within the declared Level 1 capability bounds of
  * released `@useverdict/*@0.3.0-alpha.0`.
  *
@@ -55,6 +82,67 @@ export function isLevel1SupportedByTs(
     };
   }
 
+  return checkCommonTsSurfaceBounds(bundle);
+}
+
+/** Alias matching workspace campaign filter naming. */
+export const isBundleSupportedByTsLevel1 = isLevel1SupportedByTs;
+
+/**
+ * Check whether a SemanticBundle falls within the declared Level 2 (`level === "physical-sql"`)
+ * capability bounds of released `@useverdict/postgres@0.3.0-alpha.0` or
+ * `@useverdict/sqlite@0.3.0-alpha.0`.
+ *
+ * Filters only explicit, documented `0.3.0-alpha.0` surface limits (level, dialect mismatch,
+ * `timestamptz` logical terms or mapped `"timestamptz*"` columns, predicate arity outside `1..3`,
+ * derived negation under `fact_only`, and undefined rule-body predicates). Never masks runtime or
+ * SQL compiler bugs.
+ */
+export function isLevel2SupportedByTs(
+  bundle: SemanticBundle,
+  backend: TsLevel2Backend,
+): CapabilitySupportResult {
+  if (bundle.level !== "physical-sql") {
+    return {
+      supported: false,
+      reason: `Level 2 worker supports only level === "physical-sql" (got "${bundle.level}")`,
+    };
+  }
+
+  const isPg = bundle.capabilities.includes("core-mapped-pg");
+  const isSqlite = bundle.capabilities.includes("core-mapped-sqlite");
+
+  if (backend === "postgres-mapped") {
+    if (!isPg || isSqlite) {
+      return {
+        supported: false,
+        reason: `postgres-mapped requires core-mapped-pg without core-mapped-sqlite (capabilities: ${bundle.capabilities.join(", ")})`,
+      };
+    }
+  } else {
+    if (!isSqlite || isPg) {
+      return {
+        supported: false,
+        reason: `sqlite-mapped requires core-mapped-sqlite without core-mapped-pg (capabilities: ${bundle.capabilities.join(", ")})`,
+      };
+    }
+  }
+
+  const mappedTimestamptz = findMappedTimestamptzColumn(bundle);
+  if (mappedTimestamptz !== undefined) {
+    return {
+      supported: false,
+      reason: `@useverdict/*@0.3.0-alpha.0 does not support mapped timestamptz column "${mappedTimestamptz}"`,
+    };
+  }
+
+  return checkCommonTsSurfaceBounds(bundle);
+}
+
+/** Alias matching workspace campaign filter naming. */
+export const isBundleSupportedByTsLevel2 = isLevel2SupportedByTs;
+
+function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportResult {
   if (bundle.capabilities.includes("timestamptz") || bundleUsesTimestamptz(bundle)) {
     return {
       supported: false,
@@ -89,8 +177,43 @@ export function isLevel1SupportedByTs(
   return { supported: true };
 }
 
-/** Alias matching workspace campaign filter naming. */
-export const isBundleSupportedByTsLevel1 = isLevel1SupportedByTs;
+function isTimestamptzSqlType(sqlType: string): boolean {
+  return sqlType === "timestamptz" || sqlType === "timestamptz:s" || sqlType === "timestamptz:ms";
+}
+
+function findMappedTimestamptzColumn(bundle: SemanticBundle): string | undefined {
+  const tableByName = new Map(bundle.physicalTables.map((t) => [t.tableName, t]));
+  for (const mapping of bundle.declarations.tables) {
+    const table = tableByName.get(mapping.tableName);
+    const colTypes = new Map(table?.columns.map((c) => [c.name, c.sqlType]) ?? []);
+    for (const col of mapping.columns) {
+      const sqlType = colTypes.get(col.column);
+      if (
+        col.termType === "timestamptz" ||
+        (sqlType !== undefined && isTimestamptzSqlType(sqlType))
+      ) {
+        return `${mapping.tableName}.${col.column} (${sqlType ?? col.termType})`;
+      }
+    }
+    if (mapping.where && whereUsesTimestamptz(mapping.where)) {
+      return `${mapping.tableName} @where`;
+    }
+  }
+  return undefined;
+}
+
+function whereUsesTimestamptz(where: WhereAst): boolean {
+  switch (where.kind) {
+    case "is_null":
+    case "is_not_null":
+      return false;
+    case "cmp":
+      return isTimestamptzValue(where.value);
+    case "and":
+    case "or":
+      return where.items.some(whereUsesTimestamptz);
+  }
+}
 
 function isTimestamptzValue(value: GroundValue): boolean {
   return value.kind === "timestamptz";

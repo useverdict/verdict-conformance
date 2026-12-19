@@ -19,6 +19,7 @@
     "@useverdict/language": "0.3.0-alpha.0",
     "@useverdict/oracle": "workspace:*",
     "@useverdict/postgres": "0.3.0-alpha.0",
+    "@useverdict/sqlite": "0.3.0-alpha.0",
     "@useverdict/values": "0.1.0",
     "@useverdict/verdict": "0.3.0-alpha.0",
     "pg": "^8.16.3"

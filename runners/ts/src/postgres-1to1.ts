@@ -412,6 +412,9 @@ function encodePgParam(value: GroundValue): string | boolean {
 }
 
 function decodePgCell(raw: unknown, typeName: string): GroundValue {
+  if (raw === null || raw === undefined) {
+    throw new Error(`Unexpected null/undefined PostgreSQL cell for type "${typeName}"`);
+  }
   if (typeName === "int") {
     return { kind: "int", value: String(raw) };
   }

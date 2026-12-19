@@ -225,6 +225,9 @@ importers:
       '@useverdict/postgres':
         specifier: 0.3.0-alpha.0
         version: 0.3.0-alpha.0(pg@8.23.1)
+      '@useverdict/sqlite':
+        specifier: 0.3.0-alpha.0
+        version: 0.3.0-alpha.0
       '@useverdict/values':
         specifier: 0.1.0
         version: 0.1.0
@@ -800,6 +803,10 @@ packages:
         optional: true
       postgres:
         optional: true
+
+  '@useverdict/sqlite@0.3.0-alpha.0':
+    resolution: {integrity: sha512-FauorLncoWMTQMJWVkis30gMvR9nHIUPJUD39BxS6xFKUs5hU2BUiHVp5G5ZuKmvrtGDG+tHqHpTs9SBdYVr2A==}
+    engines: {node: '>=24'}
 
   '@useverdict/values@0.1.0':
     resolution: {integrity: sha512-PkIXrZEoAghyQ2vGH21Dlumi/sWpPo1qHBqrBm2iuryVA+GDEda8oIur0WsNJGGn69VL690CnlLjje1pjNo7yQ==}
@@ -1491,6 +1498,11 @@ snapshots:
       '@useverdict/values': 0.1.0
     optionalDependencies:
       pg: 8.23.1
+
+  '@useverdict/sqlite@0.3.0-alpha.0':
+    dependencies:
+      '@useverdict/engine': 0.3.0-alpha.0
+      '@useverdict/values': 0.1.0
 
   '@useverdict/values@0.1.0': {}
 
