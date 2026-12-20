@@ -1,0 +1,113 @@
+name: Nightly Conformance
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed_prefix:
+        description: "Optional deterministic seed prefix (defaults to nightly-YYYY-MM-DD)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-conformance
+  cancel-in-progress: false
+
+jobs:
+  lean:
+    name: Lean 4 Specification Proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.elan
+            lean/verdict-spec/.lake
+          key: ${{ runner.os }}-${{ runner.arch }}-lean-${{ hashFiles('lean/verdict-spec/lean-toolchain', 'lean/verdict-spec/lakefile.toml', 'lean/verdict-spec/lake-manifest.json') }}
+      - name: Build Lean 4 specification
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd lean/verdict-spec
+          lake build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verdict-spec-bin
+          path: lean/verdict-spec/.lake/build/bin/verdict-spec
+          retention-days: 1
+
+  conformance:
+    name: Nightly Multi-Engine Conformance
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VERDICT_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verdict-spec-bin
+          path: lean/verdict-spec/.lake/build/bin
+      - run: chmod +x lean/verdict-spec/.lake/build/bin/verdict-spec
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.local/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-souffle-2.5-${{ hashFiles('scripts/ensure-souffle.sh') }}
+      - run: bash scripts/ensure-souffle.sh
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: runners/go/go.mod
+          cache-dependency-path: runners/go/go.sum
+      - run: CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .
+        working-directory: runners/go
+      - run: pnpm build
+      - name: Run nightly fuzzing campaigns
+        env:
+          INPUT_SEED_PREFIX: ${{ inputs.seed_prefix }}
+        run: |
+          SEED_PREFIX="${INPUT_SEED_PREFIX:-nightly-$(date -u +%F)}"
+          echo "Seed prefix: $SEED_PREFIX"
+          pnpm fuzz:triad --seeds 2000 --seed-prefix "${SEED_PREFIX}-triad"
+          pnpm fuzz:level1 --seeds 500 --aot-seeds 25 --seed-prefix "${SEED_PREFIX}-l1"
+          pnpm fuzz:level2 --pg-seeds 500 --sqlite-seeds 250 --aot-seeds 25 --seed-prefix "${SEED_PREFIX}-l2"
+          pnpm fuzz:negative --seeds 1000 --strict --seed-prefix "${SEED_PREFIX}-neg"
+      - name: Upload minimized reproducers
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nightly-reproducers
+          path: reproducers/**/*.json
+          if-no-files-found: ignore
+          retention-days: 14
