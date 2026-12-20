@@ -33,3 +33,6 @@ export type {
   NegativeWatchdogError,
   NegativeWorkerResponse,
 } from "./negative.js";
+
+export { selectLevel1Targets, selectLevel2Targets } from "./targets.js";
+export type { SdkFilter } from "./targets.js";

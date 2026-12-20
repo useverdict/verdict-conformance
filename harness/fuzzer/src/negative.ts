@@ -1,3 +1,4 @@
+import type { SdkFilter } from "./targets.js";
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -35,6 +36,7 @@ export class NegativeWatchdogError extends Error {
 type NegativeFailure = { signature: string; detail: string; known: boolean };
 
 export type NegativeOptions = {
+  sdk?: SdkFilter;
   /** Deterministic malformed-`.vd`/host-SQL cases, default 1,000. */
   seeds?: number;
   seedPrefix?: string;
@@ -491,14 +493,14 @@ export async function runNegativeCampaign(
   const recorded = new Set<string>();
   let fatal = false;
   let completed = 0;
-  const goWorker = createNegativeWorker("go");
-  const tsWorker = createNegativeWorker("ts");
+  const goWorker = options.sdk === "ts" ? undefined : createNegativeWorker("go");
+  const tsWorker = options.sdk === "go" ? undefined : createNegativeWorker("ts");
 
   try {
     for (const request of cases) {
       const entries: ["go-negative" | "ts-negative", NegativeWorker][] = [
-        ["go-negative", goWorker],
-        ["ts-negative", tsWorker],
+        ...(goWorker ? [["go-negative", goWorker] as ["go-negative", NegativeWorker]] : []),
+        ...(tsWorker ? [["ts-negative", tsWorker] as ["ts-negative", NegativeWorker]] : []),
       ];
       for (const [engine, worker] of entries) {
         let response: NegativeWorkerResponse;
@@ -543,7 +545,7 @@ export async function runNegativeCampaign(
         );
         let fixture: Record<string, unknown>;
         if (failure.signature === "untyped-table-arg-panic" && engine === "go-negative") {
-          const policyVd = await shrinkNegativePolicy(goWorker, request, timeoutMs);
+          const policyVd = await shrinkNegativePolicy(goWorker!, request, timeoutMs);
           fixture = { id: failure.signature, policyVd };
         } else {
           fixture = { id: failure.signature, request };
@@ -560,7 +562,7 @@ export async function runNegativeCampaign(
       if (fatal) break;
     }
   } finally {
-    await Promise.all([goWorker.close(), tsWorker.close()]);
+    await Promise.all([goWorker?.close(), tsWorker?.close()]);
   }
 
   return {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import type { SdkFilter } from "./targets.js";
 import { runLevel1Campaign } from "./level1.js";
 import { runLevel2Campaign } from "./level2.js";
 import type { Level2CampaignSummary } from "./level2.js";
@@ -6,6 +7,7 @@ import { runNegativeCampaign } from "./negative.js";
 import { runTriadCampaign } from "./coordinator.js";
 
 type CliConfig = {
+  sdk: SdkFilter;
   seeds: number;
   level: "both" | "deductive" | "physical-sql";
   workers?: number;
@@ -24,6 +26,7 @@ type CliConfig = {
 };
 
 function parseArgs(argv: string[]): CliConfig {
+  let sdk: SdkFilter = "all";
   let seeds = 200;
   let level: "both" | "deductive" | "physical-sql" = "both";
   let workers: number | undefined;
@@ -41,7 +44,12 @@ function parseArgs(argv: string[]): CliConfig {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--seeds" && argv[i + 1]) {
+    if (arg === "--sdk") {
+      const next = argv[++i];
+      if (next !== "all" && next !== "go" && next !== "ts")
+        throw new Error(`Invalid --sdk value: ${next}`);
+      sdk = next;
+    } else if (arg === "--seeds" && argv[i + 1]) {
       seeds = Number.parseInt(argv[++i]!, 10);
     } else if (arg === "--level" && argv[i + 1]) {
       const next = argv[++i]!;
@@ -75,7 +83,7 @@ function parseArgs(argv: string[]): CliConfig {
       json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: verdict-conformance-fuzzer [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--level2 [--pg-seeds N] [--sqlite-seeds N] [--aot-seeds N]] [--negative [--seeds N] [--timeout-ms N]] [--strict]",
+        "Usage: verdict-conformance-fuzzer [--sdk all|go|ts] [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--level2 [--pg-seeds N] [--sqlite-seeds N] [--aot-seeds N]] [--negative [--seeds N] [--timeout-ms N]] [--strict]",
       );
       process.exit(0);
     } else {
@@ -88,6 +96,7 @@ function parseArgs(argv: string[]): CliConfig {
   }
 
   return {
+    sdk,
     seeds,
     level,
     workers,
@@ -127,6 +136,7 @@ async function main(): Promise<void> {
   const config = parseArgs(process.argv.slice(2));
   if (config.negative) {
     const summary = await runNegativeCampaign({
+      sdk: config.sdk,
       seeds: config.seeds,
       seedPrefix: config.seedPrefix ?? "neg",
       timeoutMs: config.timeoutMs,
@@ -150,6 +160,7 @@ async function main(): Promise<void> {
   }
   if (config.level2) {
     const summary = await runLevel2Campaign({
+      sdk: config.sdk,
       pgSeeds: config.pgSeeds,
       sqliteSeeds: config.sqliteSeeds,
       aotSeeds: config.aotSeeds,
@@ -171,6 +182,7 @@ async function main(): Promise<void> {
   }
   if (config.multiEngine) {
     const summary = await runLevel1Campaign({
+      sdk: config.sdk,
       seeds: config.seeds,
       workers: config.workers,
       batchSize: config.batchSize,

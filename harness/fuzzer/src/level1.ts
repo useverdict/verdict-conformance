@@ -1,3 +1,4 @@
+import type { SdkFilter } from "./targets.js";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -16,7 +17,13 @@ import { evaluateBatchWithSouffleAsync } from "verdict-conformance-souffle";
 import { diffRequestResults, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
 import { generateBundle } from "./generator.js";
 import { shrinkBundle } from "./shrinker.js";
-import { createTarget, evaluateAotBatch, evaluateTarget, workspaceRoot } from "./targets.js";
+import {
+  createTarget,
+  evaluateAotBatch,
+  evaluateTarget,
+  workspaceRoot,
+  selectLevel1Targets,
+} from "./targets.js";
 
 const sdkTargets = ["go-dynamic", "sqlite-split", "postgres-1to1"] as const;
 const engines = [
@@ -37,6 +44,7 @@ type Score = {
 type Failure = { signature: string; detail: string; known: boolean };
 
 export type Level1Options = {
+  sdk?: SdkFilter;
   seeds: number;
   aotSeeds?: number;
   workers?: number;
@@ -73,7 +81,8 @@ export async function runLevel1Campaign(options: Level1Options) {
   let fatal = false;
   let completed = 0;
   let cursor = 0;
-  const aotCount = options.aotSeeds ?? Math.min(250, options.seeds);
+  const aotCount = options.sdk === "ts" ? 0 : (options.aotSeeds ?? Math.min(250, options.seeds));
+  const selectedTargets = selectLevel1Targets(options.sdk);
   const aotBundles = Array.from({ length: aotCount }, (_, i) =>
     campaignBundle(`${prefix}-aot-${i}`),
   );
@@ -158,7 +167,7 @@ export async function runLevel1Campaign(options: Level1Options) {
 
   async function loop() {
     const lean = new LeanSpecWorker(resolveLeanSpecBinary());
-    const targets = sdkTargets.map(createTarget);
+    const targets = selectedTargets.map(createTarget);
     try {
       while (!fatal) {
         const start = cursor;
@@ -172,7 +181,7 @@ export async function runLevel1Campaign(options: Level1Options) {
           for (const bundle of batch) results.push(await lean.evaluate(bundle));
           return results;
         });
-        const targetResults = sdkTargets.map((engine, i) =>
+        const targetResults = selectedTargets.map((engine, i) =>
           timed(engine, async () => {
             const results: WorkerResponse[] = [];
             for (const bundle of batch) results.push(await evaluateTarget(targets[i]!, bundle));
@@ -204,8 +213,8 @@ export async function runLevel1Campaign(options: Level1Options) {
             } else scores[engine].passed++;
           }
           if (fatal) return;
-          for (let t = 0; t < sdkTargets.length; t++) {
-            await record(sdkTargets[t]!, bundle, expected, sdkResults[t]![i]!, lean, (b) =>
+          for (let t = 0; t < selectedTargets.length; t++) {
+            await record(selectedTargets[t]!, bundle, expected, sdkResults[t]![i]!, lean, (b) =>
               evaluateTarget(targets[t]!, b),
             );
             if (fatal) return;
