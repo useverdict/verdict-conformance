@@ -1652,3 +1652,55 @@ func verifySchemaDropped(t *testing.T, ctx context.Context, dsn, schema string) 
 		t.Fatalf("scratch schema %q was not dropped on Close", schema)
 	}
 }
+
+func TestHistoricalSQLGenEmptyAllowUUID(t *testing.T) {
+	data, err := os.ReadFile("../../reproducers/go-0.3.0-alpha.10/sqlgen-empty-allow-uuid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle SemanticBundle
+	if err := json.Unmarshal(data, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	expected := evaluateBundleWithOracle(t, bundle)
+	cmd := exec.Command("go", "run", ".", "--stdio", "--sqlgen-inline", "--dsn", testPostgresURL())
+	cmd.Stdin = strings.NewReader(mustJSON(t, WorkerRequest{ID: "repro", Bundle: bundle}) + "\n")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("runner: %v\n%s", err, output)
+	}
+	var response WorkerResponse
+	if err := json.Unmarshal(output, &response); err != nil {
+		t.Fatalf("response: %v\n%s", err, output)
+	}
+	if !response.OK {
+		t.Fatalf("runner rejected bundle: %+v", response)
+	}
+	if diff := diffRequestResults("sqlgen-inline", response.Requests, "oracle", expected); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
+func TestHistoricalUntypedTableArgumentNoPanic(t *testing.T) {
+	data, err := os.ReadFile("../../reproducers/go-0.3.0-alpha.10/untyped-table-arg-panic.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request NegativeRequest
+	if err := json.Unmarshal(data, &request); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "run", ".", "--negative-stdio")
+	cmd.Stdin = strings.NewReader(mustJSON(t, request) + "\n")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("runner: %v\n%s", err, output)
+	}
+	var response NegativeResponse
+	if err := json.Unmarshal(output, &response); err != nil {
+		t.Fatalf("response: %v\n%s", err, output)
+	}
+	if !response.OK || response.ID != request.ID || response.Rejected == nil || !*response.Rejected || response.Error != nil {
+		t.Fatalf("expected clean rejection, got %+v", response)
+	}
+}

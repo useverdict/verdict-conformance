@@ -691,7 +691,7 @@ func renderVerdictGenYAML(pkgName, outRel, mode, yamlDriver string, spec aotBund
 				quotedActions[i] = strconv.Quote(a)
 			}
 			fmt.Fprintf(&b, "      actions: [%s]\n", strings.Join(quotedActions, ", "))
-			b.WriteString("      operations: [authorize, authorized_ids, filter, sql.is_authorized, sql.authorized_ids]\n")
+			b.WriteString("      operations: [authorize, enforce, enumerate, filter, sql.is_authorized, sql.authorized_ids]\n")
 		}
 	}
 
@@ -1217,7 +1217,7 @@ func emitAOTEnumerateSwitch(b *bytes.Buffer, p parsedGenPkg, item aotBundleItem)
 		b.WriteString("\t\t\t\t\tif !actionSupported {\n\t\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t\t} else {\n")
 		emitActorValue(b, p, r, item, "actorArg")
 		b.WriteString("\t\t\t\t\t\tif !actorSupported {\n\t\t\t\t\t\t\tres = valuesResult([]GroundValue{})\n\t\t\t\t\t\t} else {\n")
-		fmt.Fprintf(b, "\t\t\t\t\t\t\tids, _, callErr := client.%s().AuthorizedIDs(ctx, actorArg, act, callOpts...)\n", r.Name)
+		fmt.Fprintf(b, "\t\t\t\t\t\t\tids, _, callErr := client.%s().Enumerate(ctx, actorArg, act, callOpts...)\n", r.Name)
 		b.WriteString("\t\t\t\t\t\t\terr = callErr\n")
 		b.WriteString("\t\t\t\t\t\t\tvals := make([]GroundValue, len(ids))\n")
 		fmt.Fprintf(b, "\t\t\t\t\t\t\tfor i, id := range ids { vals[i] = GroundValue{Kind: \"identity\", EntityType: %q, ID: id} }\n", r.LogicalType)
