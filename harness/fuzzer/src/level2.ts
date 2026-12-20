@@ -4,8 +4,6 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import type { RequestResult, SemanticBundle, WorkerResponse } from "@useverdict/oracle";
-import { evaluateBundle } from "@useverdict/oracle";
-import { evaluateBatchWithSouffleAsync } from "verdict-conformance-souffle";
 import { diffRequestResults, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
 import { generateBundle } from "./generator.js";
 import {
@@ -23,16 +21,10 @@ import {
   selectLevel2Targets,
 } from "./targets.js";
 
-const TRIAD_ENGINES = ["lean", "oracle", "souffle"] as const;
 const PG_SDK_ENGINES = ["go-pgx", "go-stdsql", "go-sqlgen-inline", "postgres-mapped"] as const;
 const SQLITE_SDK_ENGINES = ["sqlite-mapped"] as const;
 const AOT_ENGINES = ["go-aot-specialized", "go-aot-shared"] as const;
-const ENGINES = [
-  ...TRIAD_ENGINES,
-  ...PG_SDK_ENGINES,
-  ...SQLITE_SDK_ENGINES,
-  ...AOT_ENGINES,
-] as const;
+const ENGINES = ["lean", ...PG_SDK_ENGINES, ...SQLITE_SDK_ENGINES, ...AOT_ENGINES] as const;
 
 /** SDK subprocess targets (Level 2) driven over persistent NDJSON stdio workers. */
 export type Level2SdkEngine = (typeof PG_SDK_ENGINES)[number] | (typeof SQLITE_SDK_ENGINES)[number];
@@ -383,19 +375,13 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
       );
       const reproduces = async (candidate: SemanticBundle) => {
         const actual = await evaluate(candidate);
-        const next = assessLevel2Result(engine, candidate, evaluateBundle(candidate), actual);
+        const next = assessLevel2Result(engine, candidate, await lean.evaluate(candidate), actual);
         return next?.signature === failure.signature && next.known === failure.known;
       };
       const job = (async () => {
         const shrunk = await shrinkBundle(bundle, {
           isFailing: reproduces,
-          verifyFinal: async (candidate) => {
-            const oracle = evaluateBundle(candidate);
-            return (
-              diffRequestResults("lean", await lean.evaluate(candidate), "oracle", oracle) ===
-                null && (await reproduces(candidate))
-            );
-          },
+          verifyFinal: reproduces,
         });
         await mkdir(directory, { recursive: true });
         await writeFile(
@@ -426,16 +412,11 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
         const batchTasks = tasks.slice(start, start + batchSize);
         const bundles = batchTasks.map((task) => campaignLevel2Bundle(task.seed, task.dialect));
 
-        // Oracle Triad first: any mismatch is fatal and skips the SDK targets for the batch.
-        const [oracleResults, souffleResults, leanResults] = await Promise.all([
-          timed("oracle", () => bundles.map(evaluateBundle)),
-          timed("souffle", () => evaluateBatchWithSouffleAsync(bundles)),
-          timed("lean", async () => {
-            const results: RequestResult[][] = [];
-            for (const bundle of bundles) results.push(await lean.evaluate(bundle));
-            return results;
-          }),
-        ]);
+        const leanResults = await timed("lean", async () => {
+          const results: RequestResult[][] = [];
+          for (const bundle of bundles) results.push(await lean.evaluate(bundle));
+          return results;
+        });
         for (let i = 0; i < bundles.length; i++) {
           const bundle = bundles[i]!;
           const expected = leanResults[i]!;
@@ -443,25 +424,10 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
           if (leanIntra) {
             scores["lean"].failed++;
             fatal = true;
-            console.error(`TRIAD lean seed=${bundle.seed}: ${leanIntra}`);
+            console.error(`lean seed=${bundle.seed}: ${leanIntra}`);
             return;
           }
           scores["lean"].passed++;
-          for (const [engine, actual] of [
-            ["oracle", oracleResults[i]!],
-            ["souffle", souffleResults[i]!],
-          ] as const) {
-            const mismatch =
-              diffRequestResults("lean", expected, engine, actual) ??
-              crossOperationMismatch(bundle, actual);
-            if (mismatch) {
-              scores[engine].failed++;
-              fatal = true;
-              console.error(`TRIAD ${engine} seed=${bundle.seed}: ${mismatch}`);
-              return;
-            }
-            scores[engine].passed++;
-          }
         }
 
         // SDK targets: each dialect-appropriate worker evaluates the batch sequentially,

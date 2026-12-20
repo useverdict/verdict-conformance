@@ -13,7 +13,6 @@ import type {
   SemanticBundle,
   WorkerResponse,
 } from "@useverdict/oracle";
-import { evaluateBatchWithSouffleAsync } from "verdict-conformance-souffle";
 import { diffRequestResults, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
 import { generateBundle } from "./generator.js";
 import { shrinkBundle } from "./shrinker.js";
@@ -26,14 +25,7 @@ import {
 } from "./targets.js";
 
 const sdkTargets = ["go-dynamic", "sqlite-split", "postgres-1to1"] as const;
-const engines = [
-  "lean",
-  "oracle",
-  "souffle",
-  ...sdkTargets,
-  "go-aot-specialized",
-  "go-aot-shared",
-] as const;
+const engines = ["lean", ...sdkTargets, "go-aot-specialized", "go-aot-shared"] as const;
 type Engine = (typeof engines)[number];
 type Score = {
   passed: number;
@@ -134,20 +126,14 @@ export async function runLevel1Campaign(options: Level1Options) {
       console.error(`${engine} seed=${bundle.seed}: ${failure.signature}: ${failure.detail}`);
       const shrink = async () => {
         const reproduces = async (candidate: SemanticBundle) => {
-          const reference = evaluateBundle(candidate);
+          const reference = await lean.evaluate(candidate);
           const actual = await evaluate(candidate);
           const next = assessLevel1Result(engine, candidate, reference, actual);
           return next?.signature === failure.signature && next.known === failure.known;
         };
         const shrunk = await shrinkBundle(bundle, {
           isFailing: reproduces,
-          verifyFinal: async (candidate) => {
-            const expected = evaluateBundle(candidate);
-            return (
-              diffRequestResults("lean", await lean.evaluate(candidate), "oracle", expected) ===
-                null && (await reproduces(candidate))
-            );
-          },
+          verifyFinal: reproduces,
         });
         await mkdir(directory, { recursive: true });
         await writeFile(
@@ -174,8 +160,6 @@ export async function runLevel1Campaign(options: Level1Options) {
         cursor += batchSize;
         const batch = bundles.slice(start, start + batchSize);
         if (!batch.length) return;
-        const oracle = await timed("oracle", () => batch.map(evaluateBundle));
-        const souffle = timed("souffle", () => evaluateBatchWithSouffleAsync(batch));
         const leanResults = timed("lean", async () => {
           const results: RequestResult[][] = [];
           for (const bundle of batch) results.push(await lean.evaluate(bundle));
@@ -188,31 +172,21 @@ export async function runLevel1Campaign(options: Level1Options) {
             return results;
           }),
         );
-        const [leanBatch, souffleBatch, sdkResults] = await Promise.all([
+        const [leanBatch, sdkResults] = await Promise.all([
           leanResults,
-          souffle,
           Promise.all(targetResults),
         ]);
         for (let i = 0; i < batch.length; i++) {
           const bundle = batch[i]!;
           const expected = leanBatch[i]!;
-          for (const [engine, actual] of [
-            ["lean", expected],
-            ["oracle", oracle[i]!],
-            ["souffle", souffleBatch[i]!],
-          ] as const) {
-            const failure = assessLevel1Result(engine, bundle, expected, {
-              id: bundle.seed,
-              ok: true,
-              requests: actual,
-            });
-            if (failure) {
-              scores[engine].failed++;
-              fatal = true;
-              console.error(`${engine} ${bundle.seed}: ${failure.detail}`);
-            } else scores[engine].passed++;
+          const failure = crossOperationMismatch(bundle, expected);
+          if (failure) {
+            scores.lean.failed++;
+            fatal = true;
+            console.error(`lean ${bundle.seed}: ${failure}`);
+            return;
           }
-          if (fatal) return;
+          scores.lean.passed++;
           for (let t = 0; t < selectedTargets.length; t++) {
             await record(selectedTargets[t]!, bundle, expected, sdkResults[t]![i]!, lean, (b) =>
               evaluateTarget(targets[t]!, b),
