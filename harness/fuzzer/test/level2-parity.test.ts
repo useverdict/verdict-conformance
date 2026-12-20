@@ -4,7 +4,7 @@ import { evaluateBundle, validateSemanticBundle } from "@useverdict/oracle";
 import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
 import { expect, test } from "vitest";
 import { generateBundle } from "../src/generator.js";
-import { assessLevel2Result, campaignLevel2Bundle } from "../src/level2.js";
+import { assessLevel2Result, campaignLevel2Bundle, runLevel2Campaign } from "../src/level2.js";
 import { crossOperationMismatch } from "../src/level1.js";
 import {
   createNegativeWorker,
@@ -14,6 +14,8 @@ import {
   NegativeWorker,
 } from "../src/negative.js";
 import { goBinary } from "../src/targets.js";
+import * as targets from "../src/targets.js";
+import { runNegativeCampaign } from "../src/negative.js";
 
 const SEC_BOUNDS = [-62135596800n, 253402300799n] as const;
 const MS_BOUNDS = [-62135596800000n, 253402300799999n] as const;
@@ -491,4 +493,30 @@ test("a deny helper with distinct branches can lose a fact relation referenced i
     known: true,
     signature: "pg-missing-relation",
   });
+});
+
+test("SDK filters select the exact campaign targets", () => {
+  const l1go = ["go-dynamic"];
+  const l1ts = ["sqlite-split", "postgres-1to1"];
+  const l2go = ["go-pgx", "go-stdsql", "go-sqlgen-inline"];
+  const l2ts = ["postgres-mapped", "sqlite-mapped"];
+  expect(targets.selectLevel1Targets("go")).toEqual(l1go);
+  expect(targets.selectLevel1Targets("ts")).toEqual(l1ts);
+  expect(targets.selectLevel1Targets("all")).toEqual([...l1go, ...l1ts]);
+  expect(targets.selectLevel2Targets("go")).toEqual(l2go);
+  expect(targets.selectLevel2Targets("ts")).toEqual(l2ts);
+  expect(targets.selectLevel2Targets("all")).toEqual([...l2go, ...l2ts]);
+});
+
+test("TypeScript negative campaign runs only TypeScript", async () => {
+  const result = await runNegativeCampaign({ seeds: 3, sdk: "ts", strict: true });
+  expect(result.completed).toBe(3);
+  expect(result.scores["ts-negative"].passed).toBe(3);
+  expect(result.scores["go-negative"].passed + result.scores["go-negative"].failed).toBe(0);
+});
+
+test("Go-only Level 2 ignores explicit SQLite seeds", async () => {
+  const summary = await runLevel2Campaign({ sdk: "go", pgSeeds: 0, sqliteSeeds: 5, aotSeeds: 0 });
+  expect(summary.sqliteRequested).toBe(0);
+  expect(summary.completed).toBe(0);
 });

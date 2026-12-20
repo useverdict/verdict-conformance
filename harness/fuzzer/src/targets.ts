@@ -18,6 +18,22 @@ export type Level2SdkTarget =
   | "postgres-mapped"
   | "sqlite-mapped";
 
+export type SdkFilter = "all" | "go" | "ts";
+
+/** Select Level 1 workers for the requested SDK. */
+export function selectLevel1Targets(sdk: SdkFilter = "all"): SdkTarget[] {
+  const go: SdkTarget[] = ["go-dynamic"];
+  const ts: SdkTarget[] = ["sqlite-split", "postgres-1to1"];
+  return sdk === "go" ? go : sdk === "ts" ? ts : [...go, ...ts];
+}
+
+/** Select Level 2 workers for the requested SDK. */
+export function selectLevel2Targets(sdk: SdkFilter = "all"): Level2SdkTarget[] {
+  const go: Level2SdkTarget[] = ["go-pgx", "go-stdsql", "go-sqlgen-inline"];
+  const ts: Level2SdkTarget[] = ["postgres-mapped", "sqlite-mapped"];
+  return sdk === "go" ? go : sdk === "ts" ? ts : [...go, ...ts];
+}
+
 /** Each worker owns its PostgreSQL connection and scratch schema for the campaign. */
 export function createTarget(target: SdkTarget): LeanSpecWorker {
   return target === "go-dynamic"

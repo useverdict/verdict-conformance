@@ -1,3 +1,4 @@
+import type { SdkFilter } from "./targets.js";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
@@ -14,7 +15,13 @@ import {
   isOuterColumnInitPlanRegression,
 } from "./level1.js";
 import { shrinkBundle } from "./shrinker.js";
-import { createLevel2Target, evaluateAotBatch, evaluateTarget, workspaceRoot } from "./targets.js";
+import {
+  createLevel2Target,
+  evaluateAotBatch,
+  evaluateTarget,
+  workspaceRoot,
+  selectLevel2Targets,
+} from "./targets.js";
 
 const TRIAD_ENGINES = ["lean", "oracle", "souffle"] as const;
 const PG_SDK_ENGINES = ["go-pgx", "go-stdsql", "go-sqlgen-inline", "postgres-mapped"] as const;
@@ -45,6 +52,7 @@ type Score = {
 };
 
 export type Level2Options = {
+  sdk?: SdkFilter;
   /** PostgreSQL Level 2 seeds (`core-mapped-pg`), default 5,000. */
   pgSeeds?: number;
   /** SQLite Level 2 seeds (`core-mapped-sqlite`), default 1,000. */
@@ -273,8 +281,8 @@ function isEmptyAllowUuidEnumerate(bundle: SemanticBundle): boolean {
  */
 export async function runLevel2Campaign(options: Level2Options): Promise<Level2CampaignSummary> {
   const pgSeeds = options.pgSeeds ?? 5000;
-  const sqliteSeeds = options.sqliteSeeds ?? 1000;
-  const aotSeeds = options.aotSeeds ?? 250;
+  const sqliteSeeds = options.sdk === "go" ? 0 : (options.sqliteSeeds ?? 1000);
+  const aotSeeds = options.sdk === "ts" ? 0 : (options.aotSeeds ?? 250);
   for (const [name, value] of Object.entries({ pgSeeds, sqliteSeeds, aotSeeds })) {
     if (!Number.isInteger(value) || value < 0)
       throw new Error(`${name} must be a nonnegative integer`);
@@ -299,7 +307,7 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
       seed: `${prefix}-sqlite-${i}`,
     })),
   ];
-  const sdkEngines: Level2SdkEngine[] = [...PG_SDK_ENGINES, ...SQLITE_SDK_ENGINES];
+  const sdkEngines: Level2SdkEngine[] = selectLevel2Targets(options.sdk);
   const recorded = new Set<string>();
   const pendingReproducers = new Map<string, Promise<void>>();
   let fatal = false;
