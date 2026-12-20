@@ -8,15 +8,16 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Stage npm packages via OIDC or finalize after npm approval"
+        description: "Stage via OIDC, finalize after npm approval, or bootstrap initial 0.1.0 with NPM_TOKEN"
         type: choice
         required: true
         default: stage
         options:
           - stage
           - finalize
+          - bootstrap
       packages:
-        description: "Optional comma-separated package directories (e.g. oracle); leave blank for all pending"
+        description: "Optional comma-separated package directories (e.g. oracle,conformance); leave blank for all pending"
         required: false
         type: string
 
@@ -60,7 +61,7 @@ jobs:
           import { execFileSync } from "node:child_process";
           import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
-          const TOPO_ORDER = ["oracle"];
+          const TOPO_ORDER = ["oracle", "conformance"];
 
           const phase = process.env.RELEASE_PHASE;
           const eventName = process.env.GITHUB_EVENT_NAME;
@@ -151,11 +152,11 @@ jobs:
               if (previous?.version === version) continue;
             } else if (!requestedRaw) {
               const existingTagSha = getRemoteTagSha(tag);
-              if (phase === "stage" && (await isPublishedOnNpm(name, version))) continue;
+              if ((phase === "stage" || phase === "bootstrap") && (await isPublishedOnNpm(name, version))) continue;
               if (phase === "finalize" && (existingTagSha !== headSha || hasGhRelease(tag))) continue;
             }
 
-            if (phase === "stage") {
+            if (phase === "stage" || phase === "bootstrap") {
               const changelogPath = `packages/${dir}/CHANGELOG.md`;
               if (!existsSync(changelogPath)) {
                 throw new Error(`Missing ${changelogPath} for ${tag}.`);
@@ -172,7 +173,7 @@ jobs:
                 throw new Error(`Tag ${tag} already points to ${existingTagSha}, expected ${headSha}.`);
               }
             } else if (phase === "finalize") {
-              throw new Error(`Tag ${tag} does not exist. Stage before finalizing.`);
+              throw new Error(`Tag ${tag} does not exist. Stage or bootstrap before finalizing.`);
             }
 
             if (phase === "finalize") {
@@ -209,9 +210,9 @@ jobs:
 
   npm:
     needs: validate
-    name: Stage npm packages
+    name: ${{ needs.validate.outputs.phase == 'bootstrap' && 'Bootstrap npm packages' || 'Stage npm packages' }}
     environment: npm-publish
-    if: needs.validate.outputs.phase == 'stage'
+    if: needs.validate.outputs.phase == 'stage' || needs.validate.outputs.phase == 'bootstrap'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -232,22 +233,37 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Check workspace and oracle
-        run: pnpm format:check && pnpm lint && pnpm build && pnpm typecheck && pnpm --filter @useverdict/oracle test && pnpm check:invariants
+      - name: Check workspace and packages
+        run: pnpm format:check && pnpm lint && pnpm build && pnpm typecheck && pnpm --filter @useverdict/oracle --filter @useverdict/conformance test && pnpm check:invariants
       - name: Verify packed packages
         run: pnpm check:packages
       - name: Pack and stage packages
         env:
+          RELEASE_PHASE: ${{ needs.validate.outputs.phase }}
           TARGETS_JSON: ${{ needs.validate.outputs.targets }}
+          NODE_AUTH_TOKEN: ${{ needs.validate.outputs.phase == 'bootstrap' && secrets.NPM_TOKEN || '' }}
         run: |
           node --input-type=module - <<'EOF'
           import { execFileSync } from "node:child_process";
-          import { mkdirSync, readdirSync } from "node:fs";
+          import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
           import { join } from "node:path";
 
+          const phase = process.env.RELEASE_PHASE;
           const targets = JSON.parse(process.env.TARGETS_JSON);
           const tarballRoot = join(process.env.RUNNER_TEMP, "verdict-tarballs");
           mkdirSync(tarballRoot, { recursive: true });
+
+          const publishEnv = { ...process.env };
+          if (phase === "bootstrap") {
+            if (!process.env.NODE_AUTH_TOKEN) {
+              throw new Error("Bootstrap phase requires secrets.NPM_TOKEN in the npm-publish environment.");
+            }
+            const npmrcPath = join(process.env.RUNNER_TEMP, "bootstrap.npmrc");
+            writeFileSync(npmrcPath, "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n", { mode: 0o600 });
+            publishEnv.NPM_CONFIG_USERCONFIG = npmrcPath;
+          } else {
+            delete publishEnv.NODE_AUTH_TOKEN;
+          }
 
           for (const target of targets) {
             const pkgDir = join("packages", target.dir);
@@ -281,12 +297,21 @@ jobs:
               distTagArgs.push("--tag", distTag);
             }
 
-            console.log(`Staging ${target.tag} via OIDC Trusted Publishing...`);
-            execFileSync(
-              "pnpm",
-              ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", ...distTagArgs],
-              { stdio: "inherit" },
-            );
+            if (phase === "bootstrap") {
+              console.log(`Staging ${target.tag} via bootstrap NPM_TOKEN...`);
+              execFileSync(
+                "pnpm",
+                ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", "--provenance", ...distTagArgs],
+                { stdio: "inherit", env: publishEnv },
+              );
+            } else {
+              console.log(`Staging ${target.tag} via OIDC Trusted Publishing...`);
+              execFileSync(
+                "pnpm",
+                ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", ...distTagArgs],
+                { stdio: "inherit", env: publishEnv },
+              );
+            }
           }
           EOF
 
