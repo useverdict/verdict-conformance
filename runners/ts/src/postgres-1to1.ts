@@ -409,7 +409,7 @@ function encodePgParam(value: GroundValue): string | boolean {
     case "bool":
       return value.value;
     case "timestamptz":
-      throw new Error("@useverdict/*@0.3.0-alpha.1 does not support timestamptz values");
+      throw new Error("@useverdict/*@0.3.0 does not support timestamptz values");
   }
 }
 

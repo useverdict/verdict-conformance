@@ -1,5 +1,7 @@
 # TypeScript 0.3.0-alpha.1 and Go v0.3.0-alpha.12 regression reconciliation
 
+Stable `@useverdict/*@0.3.0` and `useverdict.dev/go/verdict@v0.3.0` ship the same compiler baselines verified below.
+
 The regression replay suite verifies the three fixed defects against the released SDKs when PostgreSQL is available: `pg-parameter-count` in `@useverdict/postgres@0.3.0-alpha.1`, and `sqlgen-empty-allow-uuid` and `untyped-table-arg-panic` in `useverdict.dev/go/verdict@v0.3.0-alpha.12`. The harness reports any recurrence as fatal by default. Pass `--strict` to make the remaining modeled TypeScript discrepancies fatal.
 
 ## What changed from `0.3.0-alpha.0` and `v0.3.0-alpha.10`

@@ -40,7 +40,7 @@ async function isPostgresAvailable(): Promise<boolean> {
 }
 
 /**
- * Seeds in the `l1-parity-*` scan that trigger genuine upstream bugs in `@useverdict/*@0.3.0-alpha.1`
+ * Seeds in the `l1-parity-*` scan that trigger genuine upstream bugs in `@useverdict/*@0.3.0`
  * (kept `supported: true` in `isLevel1SupportedByTs` so conformance campaigns continue reporting them):
  * - `l1-parity-41`, `l1-parity-59`, `l1-parity-64`, `l1-parity-144`: `client.sql.isAuthorized` throws
  *   `EngineError [clause-scope]: Clause goal must use the clause scope` on disjunctive recursive rules.
@@ -157,7 +157,7 @@ function runStdioWorker(
 }
 
 describe("verdict-conformance-ts-worker", () => {
-  it("enforces exact Level 1 capability boundaries for @useverdict/*@0.3.0-alpha.1", () => {
+  it("enforces exact Level 1 capability boundaries for @useverdict/*@0.3.0", () => {
     const eligible = collectEligibleLevel1Bundles(1, "cap-ok")[0]!;
     expect(isLevel1SupportedByTs(eligible, "sqlite-split")).toEqual({ supported: true });
     expect(isLevel1SupportedByTs(eligible, "postgres-1to1")).toEqual({ supported: true });
@@ -212,7 +212,7 @@ describe("verdict-conformance-ts-worker", () => {
     expect(isLevel1SupportedByTs(derivedNegBundle!).reason).toContain("fact_only");
   });
 
-  it("keeps genuine @useverdict/*@0.3.0-alpha.1 bugs visible instead of hiding them in capability filtering", () => {
+  it("keeps genuine @useverdict/*@0.3.0 bugs visible instead of hiding them in capability filtering", () => {
     // 1. sqlite-split int64 bigint runtime binding bound as TEXT -> wrong comparison result
     expect(
       isLevel1SupportedByTs(
@@ -471,7 +471,7 @@ describe("verdict-conformance-ts-worker", () => {
   });
 
   it("matches @useverdict/oracle across generated Level 2 bundles on postgres-mapped and sqlite-mapped", async () => {
-    // Seeds from the l2-probe-* scan that hit genuine upstream 0.3.0-alpha.1 bugs:
+    // Seeds from the l2-probe-* scan that hit genuine upstream 0.3.0 bugs:
     // - postgres-mapped: l2-probe-79 (client.sql.isAuthorized clause-scope crash)
     // - sqlite-mapped: seeds with ordered scalar comparisons in sql.exists
     //   (EngineError [unsupported-subquery-comparison])
