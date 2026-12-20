@@ -25,7 +25,7 @@ export function groundValueToTerm(value: GroundValue): GroundTerm {
     case "int":
       return { kind: "constant", value: parseInt64(value.value) };
     case "timestamptz":
-      throw new Error("@useverdict/*@0.3.0-alpha.1 does not support timestamptz values");
+      throw new Error("@useverdict/*@0.3.0 does not support timestamptz values");
   }
 }
 
