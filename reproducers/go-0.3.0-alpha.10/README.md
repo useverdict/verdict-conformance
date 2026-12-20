@@ -2,6 +2,8 @@
 
 These minimized fixtures reproduce two discrepancies observed in `useverdict.dev/go/verdict@v0.3.0-alpha.10` during the Level 2 physical-SQL and negative malformed-`.vd` certification campaigns against Lean 4 (`verdict-spec --stdio`), `@useverdict/oracle`, and 64-bit Soufflé. The `sqlgen-empty-allow-uuid.json` `SemanticBundle` fixture is delta-shrunk and re-verified against Lean 4 before saving; the `untyped-table-arg-panic.json` policy fixture is line-shrunk against `verdict-go-worker --negative-stdio`.
 
+Both defects are fixed in `v0.3.0-alpha.12`. The harness treats any recurrence as fatal, and the committed fixtures are replayed by the regression suite. See the [current campaign scorecard](../ts-0.3.0-alpha.1/README.md).
+
 ## Distinct root causes
 
 | Fixture                        | Signature                 | Surface                           | Root cause in `useverdict.dev/go/verdict@v0.3.0-alpha.10`                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -40,4 +42,4 @@ Build `runners/go/bin/verdict-go-worker` with `cd runners/go && CGO_ENABLED=0 go
 - `pnpm fuzz:level2 --pg-seeds 5000 --sqlite-seeds 1000 --aot-seeds 250` for the full Level 2 physical-SQL and batched AOT campaign.
 - `pnpm fuzz:negative --seeds 1000` for the malformed-`.vd` and malformed-host-SQL no-panic campaign.
 
-Any discrepancy on the Oracle Triad or any unmodeled discrepancy on `go-pgx`, `go-stdsql`, `go-sqlgen-inline`, `go-aot-specialized`, `go-aot-shared`, or `go-negative` fails the campaign immediately. Pass `--strict` to fail on the modeled regressions as well.
+Any discrepancy on the Oracle Triad or any discrepancy on `go-pgx`, `go-stdsql`, `go-sqlgen-inline`, `go-aot-specialized`, `go-aot-shared`, or `go-negative` fails the campaign immediately. Pass `--strict` to fail on modeled TypeScript regressions as well.

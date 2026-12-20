@@ -2,6 +2,8 @@
 
 These minimized `SemanticBundle` fixtures reproduce five distinct compiler discrepancies observed in `@useverdict/*@0.3.0-alpha.0` against Lean 4 (`verdict-spec --stdio`), `@useverdict/oracle`, 64-bit Soufflé, and `verdict-go@v0.3.0-alpha.10`. The campaign re-verifies each minimized fixture against Lean 4 before saving it.
 
+The parameter-count defect is fixed in `0.3.0-alpha.1`. Any recurrence fails the campaign. See the [current regression catalog and scorecard](../ts-0.3.0-alpha.1/README.md).
+
 ## Distinct root causes
 
 | Fixture                           | Signature                    | Backend                              | Root cause in `@useverdict/*@0.3.0-alpha.0`                                                                                                                                                                                                                                                                                                                                                                                                |

@@ -421,7 +421,7 @@ function classifyNegativeFailure(
     error.message.includes("sources.go") &&
     declaresUntypedTableArg(request.policyVd)
   ) {
-    return { signature: "untyped-table-arg-panic", detail: error.message, known: true };
+    return { signature: "untyped-table-arg-panic", detail: error.message, known: false };
   }
   return {
     signature: error.code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
@@ -473,8 +473,7 @@ async function shrinkNegativePolicy(
  * Go and TypeScript SDK workers. Every case must return a structured response (a clean
  * `rejected` or compile) without panicking, crashing, or hanging: an unknown panic or an
  * `EVALUATION_ERROR` on the TS worker is fatal, a watchdog `HANG` or worker `CRASH` is
- * always fatal, and the modeled `verdict-go` `untyped-table-arg-panic` is fatal only
- * under `--strict`.
+ * always fatal, including a recurrence of the `untyped-table-arg-panic`.
  */
 export async function runNegativeCampaign(
   options: NegativeOptions,

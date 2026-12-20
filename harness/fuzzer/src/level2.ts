@@ -10,6 +10,7 @@ import { generateBundle } from "./generator.js";
 import {
   crossOperationMismatch,
   isBigintComparison,
+  isMissingRelationRegression,
   isOuterColumnInitPlanRegression,
 } from "./level1.js";
 import { shrinkBundle } from "./shrinker.js";
@@ -176,8 +177,10 @@ function classifyLevel2Error(
         message,
       )
     ) {
-      return { signature: "pg-parameter-count", detail: message, known: true };
+      return { signature: "pg-parameter-count", detail: message, known: false };
     }
+    if (isMissingRelationRegression(bundle, code, message))
+      return { signature: "pg-missing-relation", detail: message, known: true };
     return {
       signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
       detail: message,
@@ -198,7 +201,7 @@ function classifyLevel2Error(
     if (engine === "go-sqlgen-inline" && message.startsWith("sqlgen ")) {
       // sqlgen template expansion boundary (e.g. policies reaching @context predicates);
       // counted as a clean skip by the caller, never a silent pass.
-      return { signature: "sqlgen-unsupported-capability", detail: message, known: true };
+      return { signature: "sqlgen-unsupported-capability", detail: message, known: false };
     }
     return { signature: "go-unsupported-capability", detail: message, known: false };
   }
@@ -207,7 +210,7 @@ function classifyLevel2Error(
     message.includes("operator does not exist: text = uuid") &&
     isEmptyAllowUuidEnumerate(bundle)
   ) {
-    return { signature: "sqlgen-empty-allow-uuid", detail: message, known: true };
+    return { signature: "sqlgen-empty-allow-uuid", detail: message, known: false };
   }
   return {
     signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
@@ -352,7 +355,13 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
     score.signatures[failure.signature] = (score.signatures[failure.signature] ?? 0) + 1;
     if (options.strict || !failure.known) fatal = true;
     const key = `${engine}-${failure.signature}`;
-    const directory = resolve(workspaceRoot, "reproducers", REPRODUCER_DIRECTORY[engine]);
+    const directory = resolve(
+      workspaceRoot,
+      "reproducers",
+      failure.signature === "pg-missing-relation"
+        ? "ts-0.3.0-alpha.1"
+        : REPRODUCER_DIRECTORY[engine],
+    );
     const name = failure.known ? failure.signature : `${bundle.seed}-${failure.signature}`;
     const reproducerPath = resolve(directory, `${name}.json`);
     if (failure.known && existsSync(reproducerPath)) {

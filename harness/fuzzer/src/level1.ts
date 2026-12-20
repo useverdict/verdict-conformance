@@ -8,6 +8,7 @@ import type {
   ConditionAst,
   GroundValue,
   RequestResult,
+  RuleTerm,
   SemanticBundle,
   WorkerResponse,
 } from "@useverdict/oracle";
@@ -107,7 +108,11 @@ export async function runLevel1Campaign(options: Level1Options) {
     const directory = resolve(
       workspaceRoot,
       "reproducers",
-      engine === "sqlite-split" || engine === "postgres-1to1" ? "ts-0.3.0-alpha.0" : engine,
+      engine === "sqlite-split" || engine === "postgres-1to1"
+        ? failure.known && failure.signature !== "pg-missing-relation"
+          ? "ts-0.3.0-alpha.0"
+          : "ts-0.3.0-alpha.1"
+        : engine,
     );
     const name = failure.known ? failure.signature : `${bundle.seed}-${failure.signature}`;
     const reproducerPath = resolve(directory, `${name}.json`);
@@ -369,7 +374,9 @@ export function assessLevel1Result(
         message,
       )
     )
-      return { signature: "pg-parameter-count", detail: message, known: true };
+      return { signature: "pg-parameter-count", detail: message, known: false };
+    if (engine === "postgres-1to1" && isMissingRelationRegression(bundle, code, message))
+      return { signature: "pg-missing-relation", detail: message, known: true };
     return {
       signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
       detail: message,
@@ -392,6 +399,78 @@ export function assessLevel1Result(
   )
     return { signature: "sqlite-bigint-global", detail, known: true };
   return { signature: "result-mismatch", detail: detail ?? intra!, known: false };
+}
+
+/** Match missing fact or runtime relations referenced by deny-only PostgreSQL enumeration plans. */
+export function isMissingRelationRegression(
+  bundle: SemanticBundle,
+  code: string,
+  message: string,
+): boolean {
+  if (code !== "EVALUATION_ERROR") return false;
+  const match =
+    /^([^/]+)\/([^ ]+) enumerate \[invalid-plan\]: EngineError: Missing relation (?:normalized:)?\["([^"]+)",(\d+)\]\.$/.exec(
+      message,
+    );
+  if (!match) return false;
+  const [, requestId, operationId, predicate, arity] = match;
+  const operation = bundle.requests
+    .find((request) => request.id === requestId)
+    ?.operations.find((op) => op.id === operationId);
+  if (operation?.kind !== "enumerate") return false;
+  const global =
+    arity === "1" && predicate?.startsWith("verdict_runtime_")
+      ? predicate.slice("verdict_runtime_".length)
+      : undefined;
+  if (global) {
+    if (!bundle.declarations.globals.some((decl) => decl.name === global)) return false;
+  } else if (
+    !bundle.declarations.predicates.some(
+      (decl) =>
+        decl.kind === "fact" && decl.name === predicate && decl.argTypes.length === Number(arity),
+    )
+  )
+    return false;
+  const matchesAction = (rule: SemanticBundle["rules"]["allows"][number]) => {
+    const action = rule.head.terms[1];
+    return (
+      action?.kind !== "const" ||
+      action.value.kind !== "string" ||
+      action.value.value === operation.action
+    );
+  };
+  if (bundle.rules.allows.some(matchesAction)) return false;
+  const visited = new Set<string>();
+  let references = 0;
+  let hasAlternatives = false;
+  const visitTerm = (term: RuleTerm) => {
+    if (global && term.kind === "global" && term.name === global) references++;
+  };
+  const visit = (condition: ConditionAst | undefined): void => {
+    if (!condition) return;
+    if (condition.kind === "and" || condition.kind === "or") {
+      if (condition.kind === "or" && condition.items.length > 1) hasAlternatives = true;
+      condition.items.forEach(visit);
+    } else if (condition.kind === "cmp") {
+      visitTerm(condition.left);
+      visitTerm(condition.right);
+    } else if (condition.kind === "atom" || condition.kind === "not") {
+      condition.terms.forEach(visitTerm);
+      if (condition.predicate === predicate && condition.terms.length === Number(arity))
+        references++;
+      if (visited.has(condition.predicate)) return;
+      visited.add(condition.predicate);
+      const rules = bundle.rules.helpers.filter(
+        (rule) => rule.head.predicate === condition.predicate,
+      );
+      if (rules.length > 1) hasAlternatives = true;
+      for (const rule of rules) visit(rule.body);
+    }
+  };
+  const denies = bundle.rules.denies.filter(matchesAction);
+  if (denies.length > 1) hasAlternatives = true;
+  for (const rule of denies) visit(rule.body);
+  return references > 0 && hasAlternatives;
 }
 
 /**

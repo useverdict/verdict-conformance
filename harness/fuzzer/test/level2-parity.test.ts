@@ -234,7 +234,7 @@ test("Level 2 classifier keeps the modeled regressions tight and everything else
         "sql.enumerate [08P01] bind message supplies 2 parameters, but requires 1",
       ),
     ),
-  ).toMatchObject({ known: true, signature: "pg-parameter-count" });
+  ).toMatchObject({ known: false, signature: "pg-parameter-count" });
   // Cross-backend signatures must stay fatal (zero cross-backend masking).
   expect(
     assessLevel2Result(
@@ -269,7 +269,7 @@ test("Level 2 classifier keeps the modeled regressions tight and everything else
       syntheticResponse(false, "EVALUATION_ERROR", "some brand-new crash"),
     ),
   ).toMatchObject({ known: false });
-  // Any Go target discrepancy stays fatal unless it matches the modeled sqlgen bug.
+  // Any Go target discrepancy stays fatal.
   expect(
     assessLevel2Result(
       "go-pgx",
@@ -288,7 +288,7 @@ test("Level 2 classifier keeps the modeled regressions tight and everything else
   ).toMatchObject({ known: false, signature: "execution_error" });
 });
 
-test("sqlgen-empty-allow-uuid is modeled only for single-storage uuid entities with zero allow rules", () => {
+test("sqlgen-empty-allow-uuid recurrence is fatal even for single-storage uuid entities with zero allow rules", () => {
   const base = campaignLevel2Bundle("l2-empty-allow-uuid", "pg");
   // Force single-storage uuid Document columns, zero allow rules, and one sql.enumerate.
   const uuidBundle = structuredClone(base);
@@ -314,7 +314,7 @@ test("sqlgen-empty-allow-uuid is modeled only for single-storage uuid entities w
       [],
       syntheticResponse(false, "EXECUTION_ERROR", "operator does not exist: text = uuid"),
     ),
-  ).toMatchObject({ known: true, signature: "sqlgen-empty-allow-uuid" });
+  ).toMatchObject({ known: false, signature: "sqlgen-empty-allow-uuid" });
   // An allow rule with a variable action can match any action, so it must stay fatal.
   const variableActionBundle = structuredClone(uuidBundle);
   variableActionBundle.rules.allows = [
@@ -422,4 +422,73 @@ test("negative worker factory spawns real Go and TypeScript workers", async () =
   } finally {
     await Promise.all([ts.close(), ...(go ? [go.close()] : [])]);
   }
+});
+
+test("missing fact relation is modeled only for deny-only enumeration with shared fact references", () => {
+  const bundle = campaignLevel2Bundle("level2-pg-46", "pg");
+  const message =
+    'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["direct",2].';
+  const response = syntheticResponse(false, "EVALUATION_ERROR", message);
+  expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
+    known: true,
+    signature: "pg-missing-relation",
+  });
+  expect(assessLevel2Result("go-pgx", bundle, [], response)).toMatchObject({ known: false });
+  expect(
+    assessLevel2Result(
+      "postgres-mapped",
+      bundle,
+      [],
+      syntheticResponse(false, "EVALUATION_ERROR", message.replace('"direct"', '"absent"')),
+    ),
+  ).toMatchObject({ known: false });
+  bundle.rules.denies = [];
+  expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
+    known: false,
+  });
+});
+
+test("missing runtime relation must reference a declared global in a deny-only enumeration", () => {
+  const bundle = campaignLevel2Bundle("level2-pg-105", "pg");
+  const message =
+    'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["verdict_runtime_g_1",1].';
+  const response = syntheticResponse(false, "EVALUATION_ERROR", message);
+  expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
+    known: true,
+    signature: "pg-missing-relation",
+  });
+  expect(
+    assessLevel2Result(
+      "postgres-mapped",
+      bundle,
+      [],
+      syntheticResponse(false, "EVALUATION_ERROR", message.replace("g_1", "g_0")),
+    ),
+  ).toMatchObject({ known: false });
+});
+
+test("normalized runtime relation names retain the missing-relation classification", () => {
+  const bundle = campaignLevel2Bundle("level2-pg-253", "pg");
+  const response = syntheticResponse(
+    false,
+    "EVALUATION_ERROR",
+    'req_1/enum_2 enumerate [invalid-plan]: EngineError: Missing relation normalized:["verdict_runtime_g_0",1].',
+  );
+  expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
+    known: true,
+    signature: "pg-missing-relation",
+  });
+});
+
+test("a deny helper with distinct branches can lose a fact relation referenced in one branch", () => {
+  const bundle = campaignLevel2Bundle("level2-pg-369", "pg");
+  const response = syntheticResponse(
+    false,
+    "EVALUATION_ERROR",
+    'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["direct",2].',
+  );
+  expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
+    known: true,
+    signature: "pg-missing-relation",
+  });
 });

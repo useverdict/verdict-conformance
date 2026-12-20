@@ -134,3 +134,33 @@ test("pg-outer-column-initplan classifies exact stale first-row sql.exists outco
     }),
   ).toMatchObject({ known: true, signature: "pg-outer-column-initplan" });
 });
+
+test("fixed PostgreSQL parameter-count errors are fatal", () => {
+  expect(
+    assessLevel1Result("postgres-1to1", campaignBundle("level1-9"), [], {
+      id: "probe",
+      ok: false,
+      error: {
+        code: "EVALUATION_ERROR",
+        message: "enumerate [08P01] bind message supplies 2 parameters, but requires 1",
+      },
+    }),
+  ).toMatchObject({ known: false, signature: "pg-parameter-count" });
+});
+
+test("Level 1 deny-only enumeration can hit the missing fact relation regression", () => {
+  const bundle = campaignBundle("level1-175");
+  const response = {
+    id: bundle.seed,
+    ok: false as const,
+    error: {
+      code: "EVALUATION_ERROR",
+      message: 'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["direct",2].',
+    },
+  };
+  expect(assessLevel1Result("postgres-1to1", bundle, [], response)).toMatchObject({
+    known: true,
+    signature: "pg-missing-relation",
+  });
+  expect(assessLevel1Result("go-dynamic", bundle, [], response)).toMatchObject({ known: false });
+});
