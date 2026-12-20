@@ -72,7 +72,7 @@ async function runNegativeStdioLoop(): Promise<void> {
         throw new Error("Invalid negative request: expected { id, policyVd }");
       }
       id = request.id;
-      const result = evaluateNegativeVd(request.policyVd);
+      const result = evaluateNegativeVd(request.policyVd, request.inlineSql);
       response = {
         id,
         ok: true,

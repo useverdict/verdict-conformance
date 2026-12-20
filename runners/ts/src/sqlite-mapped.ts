@@ -41,8 +41,8 @@ type SqliteMappedClient = ReturnType<
  *
  * Provisions `bundle.physicalTables` preserving nullable columns, duplicate rows, `null` cells,
  * and omitted keys (`NULL`), verifies mapped tables with `client.verifyTables()`, reuses ONE
- * compiled client across `bundle.requests[0..m]`, and executes real `client.sql.exists` and
- * `client.sql.enumerate` SQL fragments against the SQLite database.
+ * compiled client across `bundle.requests[0..m]`, and executes real `client.sql.isAuthorized` and
+ * `client.sql.authorizedIds` SQL fragments against the SQLite database.
  */
 export function evaluateWithSqliteMapped(bundle: SemanticBundle): RequestResult[] {
   const support = isLevel2SupportedByTs(bundle, "sqlite-mapped");
@@ -181,14 +181,14 @@ function evaluateOperation(
           insertStmt.run(encodeSqliteParam(candidate));
         }
 
-        const fragment = client.sql.exists(
+        const fragment = client.sql.isAuthorized(
           groundValueToTerm(operation.actor),
           operation.action,
           column("c.id", toVdQualifier(typeName)),
           {
             ...evalOpts,
             physicalType,
-            strategy: operation.correlated ? "correlated" : "semi-join",
+            correlated: operation.correlated,
           },
         );
 
@@ -213,7 +213,7 @@ function evaluateOperation(
 
     case "sql.enumerate": {
       const physicalType = sqliteHostPhysicalType(operation.resourceType);
-      const fragment = client.sql.enumerate(
+      const fragment = client.sql.authorizedIds(
         groundValueToTerm(operation.actor),
         operation.action,
         wildcard(toVdQualifier(operation.resourceType)),

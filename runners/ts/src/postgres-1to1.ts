@@ -83,7 +83,7 @@ export class Postgres1to1Worker {
    *
    * Instantiates ONE `createClient` instance per bundle and executes `bundle.requests[0..m]`
    * sequentially on that same client across all 6 `BundleOperation` modes, including real
-   * `client.sql.exists` (both `correlated` and `semi-join`) and `client.sql.enumerate`.
+   * `client.sql.isAuthorized` (both `correlated` and `semi-join`) and `client.sql.authorizedIds`.
    */
   async evaluate(bundle: SemanticBundle): Promise<RequestResult[]> {
     if (this.closed) {
@@ -99,6 +99,7 @@ export class Postgres1to1Worker {
 
     await conn.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`);
     await conn.query(`CREATE SCHEMA ${quotedSchema}`);
+    await conn.query(`SET search_path TO ${quotedSchema}`);
 
     const factPredicates = bundle.declarations.predicates.filter((p) => p.kind === "fact");
     for (const pred of factPredicates) {
@@ -154,6 +155,7 @@ export class Postgres1to1Worker {
       backend: createPostgresBackend({
         adapter: createNodePostgresAdapter(),
         sources,
+        useSearchPath: true,
       }),
     });
 
@@ -321,7 +323,7 @@ async function evaluateOperation(
         const valueParams = group.map(encodePgParam);
         const valuesSql = valueParams.map((_, idx) => `($${idx + 1}${valueCast})`).join(", ");
 
-        const fragment = client.sql.exists(
+        const fragment = client.sql.isAuthorized(
           groundValueToTerm(operation.actor),
           operation.action,
           column("c.id", toVdQualifier(typeName)),
@@ -329,7 +331,7 @@ async function evaluateOperation(
             ...evalOpts,
             physicalType,
             startParameter: valueParams.length + 1,
-            strategy: operation.correlated ? "correlated" : "semi-join",
+            correlated: operation.correlated,
           },
         );
 
@@ -347,7 +349,7 @@ async function evaluateOperation(
 
     case "sql.enumerate": {
       const physicalType = postgresPhysicalType(operation.resourceType);
-      const fragment = client.sql.enumerate(
+      const fragment = client.sql.authorizedIds(
         groundValueToTerm(operation.actor),
         operation.action,
         wildcard(toVdQualifier(operation.resourceType)),
@@ -407,7 +409,7 @@ function encodePgParam(value: GroundValue): string | boolean {
     case "bool":
       return value.value;
     case "timestamptz":
-      throw new Error("@useverdict/*@0.3.0-alpha.0 does not support timestamptz values");
+      throw new Error("@useverdict/*@0.3.0-alpha.1 does not support timestamptz values");
   }
 }
 

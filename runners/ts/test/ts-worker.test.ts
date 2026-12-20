@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -39,14 +40,14 @@ async function isPostgresAvailable(): Promise<boolean> {
 }
 
 /**
- * Seeds in the `l1-parity-*` scan that trigger genuine upstream bugs in `@useverdict/*@0.3.0-alpha.0`
+ * Seeds in the `l1-parity-*` scan that trigger genuine upstream bugs in `@useverdict/*@0.3.0-alpha.1`
  * (kept `supported: true` in `isLevel1SupportedByTs` so conformance campaigns continue reporting them):
- * - `l1-parity-41`, `l1-parity-59`, `l1-parity-64`, `l1-parity-144`: `client.sql.exists` throws
+ * - `l1-parity-41`, `l1-parity-59`, `l1-parity-64`, `l1-parity-144`: `client.sql.isAuthorized` throws
  *   `EngineError [clause-scope]: Clause goal must use the clause scope` on disjunctive recursive rules.
- * - `l1-parity-149`: `client.sql.exists` emits `NOT EXISTS (WITH RECURSIVE "verdict_outer_column" ...)`
+ * - `l1-parity-149`: `client.sql.isAuthorized` emits `NOT EXISTS (WITH RECURSIVE "verdict_outer_column" ...)`
  *   causing PostgreSQL to cache the first row's outer column in an InitPlan across outer rows.
  */
-const KNOWN_UPSTREAM_0_3_0_ALPHA_0_BUG_SEEDS = new Set([
+const KNOWN_UPSTREAM_0_3_0_ALPHA_1_BUG_SEEDS = new Set([
   "l1-parity-41",
   "l1-parity-59",
   "l1-parity-64",
@@ -156,7 +157,7 @@ function runStdioWorker(
 }
 
 describe("verdict-conformance-ts-worker", () => {
-  it("enforces exact Level 1 capability boundaries for @useverdict/*@0.3.0-alpha.0", () => {
+  it("enforces exact Level 1 capability boundaries for @useverdict/*@0.3.0-alpha.1", () => {
     const eligible = collectEligibleLevel1Bundles(1, "cap-ok")[0]!;
     expect(isLevel1SupportedByTs(eligible, "sqlite-split")).toEqual({ supported: true });
     expect(isLevel1SupportedByTs(eligible, "postgres-1to1")).toEqual({ supported: true });
@@ -211,7 +212,7 @@ describe("verdict-conformance-ts-worker", () => {
     expect(isLevel1SupportedByTs(derivedNegBundle!).reason).toContain("fact_only");
   });
 
-  it("keeps genuine @useverdict/*@0.3.0-alpha.0 bugs visible instead of hiding them in capability filtering", () => {
+  it("keeps genuine @useverdict/*@0.3.0-alpha.1 bugs visible instead of hiding them in capability filtering", () => {
     // 1. sqlite-split int64 bigint runtime binding bound as TEXT -> wrong comparison result
     expect(
       isLevel1SupportedByTs(
@@ -225,21 +226,21 @@ describe("verdict-conformance-ts-worker", () => {
         "sqlite-split",
       ),
     ).toEqual({ supported: true });
-    // 2. postgres-1to1 client.sql.exists row-order-dependent InitPlan bug on recursive deny
+    // 2. postgres-1to1 client.sql.isAuthorized row-order-dependent InitPlan bug on recursive deny
     expect(
       isLevel1SupportedByTs(
         generateBundle({ seed: "l1-parity-149", level: "deductive" }),
         "postgres-1to1",
       ),
     ).toEqual({ supported: true });
-    // 3. postgres-1to1 client.sql.exists clause-scope crash on disjunctive recursive allow
+    // 3. postgres-1to1 client.sql.isAuthorized clause-scope crash on disjunctive recursive allow
     expect(
       isLevel1SupportedByTs(
         generateBundle({ seed: "diag-10", level: "deductive" }),
         "postgres-1to1",
       ),
     ).toEqual({ supported: true });
-    // 4. postgres-1to1 extra unbound parameter in pg_invalid_comparison (SQLSTATE 08P01)
+    // 4. postgres-1to1 historical unbound parameter regression (fixed in alpha.1)
     expect(
       isLevel1SupportedByTs(
         generateBundle({ seed: "diag-82", level: "deductive" }),
@@ -248,11 +249,34 @@ describe("verdict-conformance-ts-worker", () => {
     ).toEqual({ supported: true });
   });
 
+  it("matches the oracle for the historical PostgreSQL parameter-count reproducer", async () => {
+    if (!(await isPostgresAvailable())) return;
+    const bundle = JSON.parse(
+      readFileSync(
+        resolve(here, "../../../reproducers/ts-0.3.0-alpha.0/pg-parameter-count.json"),
+        "utf8",
+      ),
+    ) as SemanticBundle;
+    const worker = new Postgres1to1Worker();
+    try {
+      expect(
+        diffRequestResults(
+          "oracle",
+          evaluateBundle(bundle),
+          "postgres-1to1",
+          await worker.evaluate(bundle),
+        ),
+      ).toBeNull();
+    } finally {
+      await worker.close();
+    }
+  }, 30_000);
+
   it("matches @useverdict/oracle across 60 generated Level 1 bundles on both sqlite-split and postgres-1to1", async () => {
     const bundles = collectEligibleLevel1Bundles(
       60,
       "l1-parity",
-      KNOWN_UPSTREAM_0_3_0_ALPHA_0_BUG_SEEDS,
+      KNOWN_UPSTREAM_0_3_0_ALPHA_1_BUG_SEEDS,
     );
     expect(bundles).toHaveLength(60);
 
@@ -389,13 +413,29 @@ describe("verdict-conformance-ts-worker", () => {
     expect(isLevel2SupportedByTs(level1, "postgres-mapped").supported).toBe(false);
     expect(isLevel2SupportedByTs(level1, "sqlite-mapped").supported).toBe(false);
 
-    // Reject mapped timestamptz / timestamptz:s / timestamptz:ms columns
+    // Reject timestamp mappings on identity columns.
     for (const tsSqlType of ["timestamptz", "timestamptz:s", "timestamptz:ms"]) {
       const mappedTs = structuredClone(pgBundle);
       mappedTs.physicalTables[0]!.columns[0]!.sqlType = tsSqlType;
       const res = isLevel2SupportedByTs(mappedTs, "postgres-mapped");
       expect(res.supported).toBe(false);
       expect(res.reason).toContain("timestamptz");
+    }
+
+    for (const [seed, sqlType] of [
+      ["level2-pg-1", "timestamptz:ms"],
+      ["level2-pg-2", "timestamptz:s"],
+    ]) {
+      const epochBundle = generateBundle({
+        seed,
+        level: "physical-sql",
+        dialect: "pg",
+        mappedTimestamptzInt: true,
+      });
+      expect(
+        epochBundle.physicalTables.some((t) => t.columns.some((c) => c.sqlType === sqlType)),
+      ).toBe(true);
+      expect(isLevel2SupportedByTs(epochBundle, "postgres-mapped")).toEqual({ supported: true });
     }
 
     // Allow unmapped nullable deleted_at column of type timestamptz (used only with == null / != null)
@@ -431,8 +471,8 @@ describe("verdict-conformance-ts-worker", () => {
   });
 
   it("matches @useverdict/oracle across generated Level 2 bundles on postgres-mapped and sqlite-mapped", async () => {
-    // Seeds from the l2-probe-* scan that hit genuine upstream 0.3.0-alpha.0 bugs:
-    // - postgres-mapped: l2-probe-79 (client.sql.exists clause-scope crash)
+    // Seeds from the l2-probe-* scan that hit genuine upstream 0.3.0-alpha.1 bugs:
+    // - postgres-mapped: l2-probe-79 (client.sql.isAuthorized clause-scope crash)
     // - sqlite-mapped: seeds with ordered scalar comparisons in sql.exists
     //   (EngineError [unsupported-subquery-comparison])
     const pgBundles = collectEligibleLevel2Bundles(
@@ -454,7 +494,15 @@ describe("verdict-conformance-ts-worker", () => {
       const pgWorker = new PostgresMappedWorker();
       const scratchSchema = pgWorker.schemaName;
       try {
-        for (const bundle of pgBundles) {
+        const epochBundles = ["level2-pg-1", "level2-pg-2"].map((seed) =>
+          generateBundle({
+            seed,
+            level: "physical-sql",
+            dialect: "pg",
+            mappedTimestamptzInt: true,
+          }),
+        );
+        for (const bundle of [...pgBundles, ...epochBundles]) {
           const expected = evaluateBundle(bundle);
           const actual = await pgWorker.evaluate(bundle);
           const diff = diffRequestResults(
@@ -689,10 +737,16 @@ describe("verdict-conformance-ts-worker", () => {
     }
     expect(evaluateNegativeVd(validPolicy)).toEqual({ rejected: false });
 
+    const mappedPolicy =
+      '@database("postgres") @table("direct", u: "text", d: "text") declare direct(User, Document); allow(u, "read", d) if direct(u, d);';
+    const invalidInlineSql = "SELECT verdict.is_authorized(User($1::text), 'read')";
+    expect(evaluateNegativeVd(mappedPolicy)).toEqual({ rejected: false });
+
     const lines = [
       ...malformedInputs.map((policyVd, idx) => JSON.stringify({ id: `bad_${idx}`, policyVd })),
       JSON.stringify({ id: "good_0", policyVd: validPolicy }),
       "{not valid json",
+      JSON.stringify({ id: "bad_sql", policyVd: mappedPolicy, inlineSql: invalidInlineSql }),
     ];
     const { responses } = await runNegativeStdioWorker(lines);
     expect(responses).toHaveLength(lines.length);
@@ -711,6 +765,11 @@ describe("verdict-conformance-ts-worker", () => {
     if (goodResp.ok) {
       expect(goodResp.rejected).toBe(false);
     }
+    expect(responses[malformedInputs.length + 2]).toMatchObject({
+      id: "bad_sql",
+      ok: true,
+      rejected: true,
+    });
     const badJsonResp = responses[malformedInputs.length + 1]!;
     expect(badJsonResp.ok).toBe(false);
     if (!badJsonResp.ok) {

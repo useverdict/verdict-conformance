@@ -17,22 +17,22 @@ export type TsLevel2Backend = "postgres-mapped" | "sqlite-mapped";
 /** All supported execution backends in the TypeScript conformance worker. */
 export type TsBackend = TsLevel1Backend | TsLevel2Backend;
 
-/** Result of checking whether a SemanticBundle is within `@useverdict/*@0.3.0-alpha.0` bounds. */
+/** Result of checking whether a SemanticBundle is within `@useverdict/*@0.3.0-alpha.1` bounds. */
 export type CapabilitySupportResult = {
   readonly supported: boolean;
   readonly reason?: string;
 };
 
 /**
- * Capability flags supported by `@useverdict/*@0.3.0-alpha.0` on Level 1 (`level === "deductive"`).
+ * Capability flags supported by `@useverdict/*@0.3.0-alpha.1` on Level 1 (`level === "deductive"`).
  *
  * - `core-deductive`: full Level 1 deductive rules, joins, cyclic/mutual recursion, `fact_only`
  *   negation, scalar comparisons, `$globals`, `@context`, and `allow`/`deny` precedence.
  * - `int64-full`: signed 64-bit integer literals and bindings via `bigint` / `@useverdict/values`.
- * - `correlated`: `client.sql.exists(..., { strategy: "correlated" })` on `postgres-1to1`
+ * - `correlated`: `client.sql.isAuthorized(..., { correlated: true })` on `postgres-1to1`
  *   (and equivalent engine evaluation on `sqlite-split`, which lacks `client.sql`).
  *
- * Not supported in `@useverdict/*@0.3.0-alpha.0`:
+ * Not supported in `@useverdict/*@0.3.0-alpha.1`:
  * - `timestamptz` scalar declarations, literals, and comparisons.
  * - 0-arity or >3-arity predicates (`@useverdict/language` and `@useverdict/engine` require 1..3 args).
  * - Negation of derived predicates under the `authorization` profile (`fact_only` negation).
@@ -44,15 +44,15 @@ export const TS_LEVEL1_SUPPORTED_CAPABILITIES: readonly CapabilityFlag[] = Objec
 ]);
 
 /**
- * Capability flags supported by `@useverdict/*@0.3.0-alpha.0` on Level 2 (`level === "physical-sql"`).
+ * Capability flags supported by `@useverdict/*@0.3.0-alpha.1` on Level 2 (`level === "physical-sql"`).
  *
  * - `core-mapped-pg`: mapped `@database("postgres")` policies via `@useverdict/postgres`.
  * - `core-mapped-sqlite`: mapped `@database("sqlite")` policies via `@useverdict/sqlite`.
+ * - PostgreSQL epoch timestamp columns (`timestamptz:s` and `timestamptz:ms`) mapped to logical int.
  * - `correlated` and `int64-full`: same support as Level 1.
  *
- * Not supported in `@useverdict/*@0.3.0-alpha.0`:
- * - `timestamptz` scalar declarations/values or `"timestamptz"`/`"timestamptz:s"`/`"timestamptz:ms"`
- *   mapped `@table` columns.
+ * Not supported in `@useverdict/*@0.3.0-alpha.1`:
+ * - Logical `timestamptz` values, bare `"timestamptz"` mappings, and SQLite timestamp mappings.
  * - 0-arity or >3-arity predicates.
  * - Negation of derived predicates under the `authorization` profile (`fact_only` negation).
  */
@@ -65,7 +65,7 @@ export const TS_LEVEL2_SUPPORTED_CAPABILITIES: readonly CapabilityFlag[] = Objec
 
 /**
  * Check whether a SemanticBundle falls within the declared Level 1 capability bounds of
- * released `@useverdict/*@0.3.0-alpha.0`.
+ * released `@useverdict/*@0.3.0-alpha.1`.
  *
  * This predicate filters only explicit, documented language/runtime surface bounds (such as
  * `timestamptz`, 0-arity predicates, or derived negation under `fact_only`) and never filters
@@ -90,11 +90,11 @@ export const isBundleSupportedByTsLevel1 = isLevel1SupportedByTs;
 
 /**
  * Check whether a SemanticBundle falls within the declared Level 2 (`level === "physical-sql"`)
- * capability bounds of released `@useverdict/postgres@0.3.0-alpha.0` or
- * `@useverdict/sqlite@0.3.0-alpha.0`.
+ * capability bounds of released `@useverdict/postgres@0.3.0-alpha.1` or
+ * `@useverdict/sqlite@0.3.0-alpha.1`.
  *
- * Filters only explicit, documented `0.3.0-alpha.0` surface limits (level, dialect mismatch,
- * `timestamptz` logical terms or mapped `"timestamptz*"` columns, predicate arity outside `1..3`,
+ * Filters only explicit, documented `0.3.0-alpha.1` surface limits (level, dialect mismatch,
+ * `timestamptz` logical terms or unsupported timestamp mappings, predicate arity outside `1..3`,
  * derived negation under `fact_only`, and undefined rule-body predicates). Never masks runtime or
  * SQL compiler bugs.
  */
@@ -128,11 +128,11 @@ export function isLevel2SupportedByTs(
     }
   }
 
-  const mappedTimestamptz = findMappedTimestamptzColumn(bundle);
+  const mappedTimestamptz = findMappedTimestamptzColumn(bundle, backend);
   if (mappedTimestamptz !== undefined) {
     return {
       supported: false,
-      reason: `@useverdict/*@0.3.0-alpha.0 does not support mapped timestamptz column "${mappedTimestamptz}"`,
+      reason: `@useverdict/*@0.3.0-alpha.1 does not support mapped timestamptz column "${mappedTimestamptz}"`,
     };
   }
 
@@ -146,7 +146,7 @@ function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportRe
   if (bundle.capabilities.includes("timestamptz") || bundleUsesTimestamptz(bundle)) {
     return {
       supported: false,
-      reason: "@useverdict/*@0.3.0-alpha.0 does not support timestamptz declarations or values",
+      reason: "@useverdict/*@0.3.0-alpha.1 does not support timestamptz declarations or values",
     };
   }
 
@@ -154,7 +154,7 @@ function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportRe
   if (badArity !== undefined) {
     return {
       supported: false,
-      reason: `@useverdict/*@0.3.0-alpha.0 requires predicate arity in 1..3 (${badArity})`,
+      reason: `@useverdict/*@0.3.0-alpha.1 requires predicate arity in 1..3 (${badArity})`,
     };
   }
 
@@ -162,7 +162,7 @@ function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportRe
   if (derivedNegation !== undefined) {
     return {
       supported: false,
-      reason: `@useverdict/*@0.3.0-alpha.0 authorization profile enforces fact_only negation (negated derived predicate "${derivedNegation}")`,
+      reason: `@useverdict/*@0.3.0-alpha.1 authorization profile enforces fact_only negation (negated derived predicate "${derivedNegation}")`,
     };
   }
 
@@ -170,7 +170,7 @@ function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportRe
   if (undefinedPred !== undefined) {
     return {
       supported: false,
-      reason: `@useverdict/language@0.3.0-alpha.0 requires every predicate referenced in a rule body to be declared as a fact or defined by a rule (undefined: "${undefinedPred}")`,
+      reason: `@useverdict/language@0.3.0-alpha.1 requires every predicate referenced in a rule body to be declared as a fact or defined by a rule (undefined: "${undefinedPred}")`,
     };
   }
 
@@ -181,7 +181,10 @@ function isTimestamptzSqlType(sqlType: string): boolean {
   return sqlType === "timestamptz" || sqlType === "timestamptz:s" || sqlType === "timestamptz:ms";
 }
 
-function findMappedTimestamptzColumn(bundle: SemanticBundle): string | undefined {
+function findMappedTimestamptzColumn(
+  bundle: SemanticBundle,
+  backend: TsLevel2Backend,
+): string | undefined {
   const tableByName = new Map(bundle.physicalTables.map((t) => [t.tableName, t]));
   for (const mapping of bundle.declarations.tables) {
     const table = tableByName.get(mapping.tableName);
@@ -190,7 +193,13 @@ function findMappedTimestamptzColumn(bundle: SemanticBundle): string | undefined
       const sqlType = colTypes.get(col.column);
       if (
         col.termType === "timestamptz" ||
-        (sqlType !== undefined && isTimestamptzSqlType(sqlType))
+        (sqlType !== undefined &&
+          isTimestamptzSqlType(sqlType) &&
+          !(
+            backend === "postgres-mapped" &&
+            col.termType === "int" &&
+            (sqlType === "timestamptz:s" || sqlType === "timestamptz:ms")
+          ))
       ) {
         return `${mapping.tableName}.${col.column} (${sqlType ?? col.termType})`;
       }

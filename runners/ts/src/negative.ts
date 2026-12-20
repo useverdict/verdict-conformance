@@ -6,11 +6,13 @@ import { createPostgresSqlCompiler } from "@useverdict/postgres";
 import { createSqliteBackend, createSqliteSource } from "@useverdict/sqlite";
 import { createNodeSqliteAdapter } from "@useverdict/sqlite/node";
 import { createClient } from "@useverdict/verdict";
+import { createSqlGenerator } from "@useverdict/verdict/sqlgen";
 
 /** Request payload for `--negative-stdio` malformed-`.vd` validation. */
 export type NegativeVdRequest = {
   readonly id: string;
   readonly policyVd: string;
+  readonly inlineSql?: string;
 };
 
 /** Result of validating one malformed or mutated `.vd` policy string. */
@@ -40,7 +42,7 @@ export type NegativeVdResponse =
  * on a potentially malformed `.vd` program, returning `{ rejected: true }` whenever a structured
  * `Error` is thrown and `{ rejected: false }` if the program compiles cleanly.
  */
-export function evaluateNegativeVd(policyVd: string): NegativeVdResult {
+export function evaluateNegativeVd(policyVd: string, inlineSql?: string): NegativeVdResult {
   try {
     const parsed = parseProgram(policyVd);
     if (!parsed.ok) {
@@ -83,6 +85,12 @@ export function evaluateNegativeVd(policyVd: string): NegativeVdResult {
       }
     }
 
+    if (inlineSql !== undefined) {
+      createSqlGenerator({ policy: policyVd, useSearchPath: true }).inlineSql(
+        "fuzz.sql",
+        inlineSql,
+      );
+    }
     return { rejected: false };
   } catch (error) {
     if (error instanceof Error) {

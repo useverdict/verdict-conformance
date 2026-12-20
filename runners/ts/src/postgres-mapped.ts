@@ -53,8 +53,8 @@ type PostgresMappedClient = ReturnType<
  *
  * Provisions `bundle.physicalTables` inside an isolated `fuzz_ts_<pid>_<rand>` schema using
  * session `search_path`, verifies mapped tables with `client.verifyTables()`, reuses ONE
- * compiled client across `bundle.requests[0..m]`, and executes real `client.sql.exists` and
- * `client.sql.enumerate` SQL fragments on PostgreSQL 18.
+ * compiled client across `bundle.requests[0..m]`, and executes real `client.sql.isAuthorized` and
+ * `client.sql.authorizedIds` SQL fragments on PostgreSQL 18.
  */
 export class PostgresMappedWorker {
   readonly schemaName: string;
@@ -135,6 +135,7 @@ export class PostgresMappedWorker {
       backend: createPostgresBackend({
         adapter: createNodePostgresAdapter(),
         sources,
+        useSearchPath: true,
       }),
     });
 
@@ -275,7 +276,7 @@ async function evaluateOperation(
         const valueParams = group.map(encodePgScalarParam);
         const valuesSql = valueParams.map((_, idx) => `($${idx + 1}${valueCast})`).join(", ");
 
-        const fragment = client.sql.exists(
+        const fragment = client.sql.isAuthorized(
           groundValueToTerm(operation.actor),
           operation.action,
           column("c.id", toVdQualifier(typeName)),
@@ -283,7 +284,7 @@ async function evaluateOperation(
             ...evalOpts,
             physicalType,
             startParameter: valueParams.length + 1,
-            strategy: operation.correlated ? "correlated" : "semi-join",
+            correlated: operation.correlated,
           },
         );
 
@@ -301,7 +302,7 @@ async function evaluateOperation(
 
     case "sql.enumerate": {
       const physicalType = postgresHostPhysicalType(operation.resourceType, sources);
-      const fragment = client.sql.enumerate(
+      const fragment = client.sql.authorizedIds(
         groundValueToTerm(operation.actor),
         operation.action,
         wildcard(toVdQualifier(operation.resourceType)),
@@ -425,10 +426,10 @@ function encodePgPhysicalCell(
       return value.value;
     case "int":
       if (sqlType === "timestamptz:s") {
-        return new Date(Number(value.value) * 1000);
+        return new Date(Number(BigInt(value.value) * 1000n)).toISOString();
       }
       if (sqlType === "timestamptz:ms") {
-        return new Date(Number(value.value));
+        return new Date(Number(BigInt(value.value))).toISOString();
       }
       return value.value;
     case "timestamptz":
@@ -447,7 +448,7 @@ function encodePgScalarParam(value: GroundValue): string | boolean {
     case "bool":
       return value.value;
     case "timestamptz":
-      throw new Error("@useverdict/*@0.3.0-alpha.0 does not support timestamptz values");
+      throw new Error("@useverdict/*@0.3.0-alpha.1 does not support timestamptz values");
   }
 }
 

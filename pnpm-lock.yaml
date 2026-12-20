@@ -214,26 +214,26 @@ importers:
   runners/ts:
     dependencies:
       '@useverdict/engine':
-        specifier: 0.3.0-alpha.0
-        version: 0.3.0-alpha.0
+        specifier: 0.3.0-alpha.1
+        version: 0.3.0-alpha.1
       '@useverdict/language':
-        specifier: 0.3.0-alpha.0
-        version: 0.3.0-alpha.0
+        specifier: 0.3.0-alpha.1
+        version: 0.3.0-alpha.1
       '@useverdict/oracle':
         specifier: workspace:*
         version: link:../../packages/oracle
       '@useverdict/postgres':
-        specifier: 0.3.0-alpha.0
-        version: 0.3.0-alpha.0(pg@8.23.1)
+        specifier: 0.3.0-alpha.1
+        version: 0.3.0-alpha.1(pg@8.23.1)
       '@useverdict/sqlite':
-        specifier: 0.3.0-alpha.0
-        version: 0.3.0-alpha.0
+        specifier: 0.3.0-alpha.1
+        version: 0.3.0-alpha.1
       '@useverdict/values':
         specifier: 0.1.0
         version: 0.1.0
       '@useverdict/verdict':
-        specifier: 0.3.0-alpha.0
-        version: 0.3.0-alpha.0(pg@8.23.1)
+        specifier: 0.3.0-alpha.1
+        version: 0.3.0-alpha.1(pg@8.23.1)
       pg:
         specifier: ^8.16.3
         version: 8.23.1
@@ -778,42 +778,51 @@ packages:
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
 
-  '@useverdict/engine@0.3.0-alpha.0':
-    resolution: {integrity: sha512-Ciu+BwNdMhea5J5YkY0gLCx5k1+lh8BJ/dVifMRIIRY8d9MI1VA/3yZcrNg1CzJRHqnWgNhpubxS6MVbGW7mtw==}
+  '@useverdict/engine@0.3.0-alpha.1':
+    resolution: {integrity: sha512-EbzrHMNoaWmDqLWUCk1BGfmtrIbunuZaIqN3HcKnJqIHN/zVVa3yRV8dBLZGkV0eGDzVCOM5FkzAHBLJ41xmow==}
     engines: {node: '>=24'}
 
-  '@useverdict/language@0.3.0-alpha.0':
-    resolution: {integrity: sha512-ViPW7iz+Q1ZKrdTSDy/oUIXksE5xlnnqHldj4l+jmwLcUETZDbkSTYsmb3T1skgSWWPJO+6K6+00gKT0NSe0RA==}
+  '@useverdict/language@0.3.0-alpha.1':
+    resolution: {integrity: sha512-YPZNeyIDFqe4jiVps+loppGVoWNIbiCeZqxFbptilfYpJ6EpwadtHkQG2S7jJVK5EM2X/jWZ8SJ3EmKD3YR4EQ==}
     engines: {node: '>=24'}
 
-  '@useverdict/postgres@0.3.0-alpha.0':
-    resolution: {integrity: sha512-3u5w9F/77ZCb5H0TLf07S81Njeg/Qx3O0+mkd1Kg9GVjspMInC0N9RebiLoATVpkjMDYEprD9SfK/v9rjMTYWg==}
+  '@useverdict/postgres@0.3.0-alpha.1':
+    resolution: {integrity: sha512-8Nd5Ug327T/Y1PmHvf8sBb4iV5xEKfnaI1K0D0rUrjUEzRQQwqGUxY/u8JoHnJ6rk4IoJtNHDgUIlxOCrEW9tA==}
     engines: {node: '>=24'}
     peerDependencies:
       '@neondatabase/serverless': ^1.0.0
+      '@prisma/client': ^6.0.0 || ^7.0.0
       bun-types: ^1.3.0
+      drizzle-orm: '>=0.30.0'
+      kysely: '>=0.27.0'
       pg: ^8.16.3
       postgres: ^3.4.0
     peerDependenciesMeta:
       '@neondatabase/serverless':
         optional: true
+      '@prisma/client':
+        optional: true
       bun-types:
+        optional: true
+      drizzle-orm:
+        optional: true
+      kysely:
         optional: true
       pg:
         optional: true
       postgres:
         optional: true
 
-  '@useverdict/sqlite@0.3.0-alpha.0':
-    resolution: {integrity: sha512-FauorLncoWMTQMJWVkis30gMvR9nHIUPJUD39BxS6xFKUs5hU2BUiHVp5G5ZuKmvrtGDG+tHqHpTs9SBdYVr2A==}
+  '@useverdict/sqlite@0.3.0-alpha.1':
+    resolution: {integrity: sha512-JTzKxoeaFTd9Ewtw1hbin3SxMEEHEtvw0mSaQXlozWoKUxYkjrJ0sTbk/13t2bcFC1Obo3z1VgSaa4yMd2mzKg==}
     engines: {node: '>=24'}
 
   '@useverdict/values@0.1.0':
     resolution: {integrity: sha512-PkIXrZEoAghyQ2vGH21Dlumi/sWpPo1qHBqrBm2iuryVA+GDEda8oIur0WsNJGGn69VL690CnlLjje1pjNo7yQ==}
     engines: {node: '>=24'}
 
-  '@useverdict/verdict@0.3.0-alpha.0':
-    resolution: {integrity: sha512-50D/8N1NlysKWrR320AxoOule1trOAiNik5hQ/2i9hlNSuiWi5ZZj2lrjtKAqKb4xnp8yUrJeC2pTwO7Q7JHww==}
+  '@useverdict/verdict@0.3.0-alpha.1':
+    resolution: {integrity: sha512-03gMzHxp4zOmyDsuzCPCoL8CC06izOuMnphIfMyQDp9qag5hMdi7byxucRMBlF896leq2xy63IpAsQwEEVRlrA==}
     engines: {node: '>=24'}
 
   '@vitest/expect@4.1.12':
@@ -1482,38 +1491,41 @@ snapshots:
       pg-protocol: 1.16.1
       pg-types: 2.2.0
 
-  '@useverdict/engine@0.3.0-alpha.0':
+  '@useverdict/engine@0.3.0-alpha.1':
     dependencies:
       '@useverdict/values': 0.1.0
       lru-cache: 11.6.0
 
-  '@useverdict/language@0.3.0-alpha.0':
+  '@useverdict/language@0.3.0-alpha.1':
     dependencies:
-      '@useverdict/engine': 0.3.0-alpha.0
+      '@useverdict/engine': 0.3.0-alpha.1
       '@useverdict/values': 0.1.0
 
-  '@useverdict/postgres@0.3.0-alpha.0(pg@8.23.1)':
+  '@useverdict/postgres@0.3.0-alpha.1(pg@8.23.1)':
     dependencies:
-      '@useverdict/engine': 0.3.0-alpha.0
+      '@useverdict/engine': 0.3.0-alpha.1
       '@useverdict/values': 0.1.0
     optionalDependencies:
       pg: 8.23.1
 
-  '@useverdict/sqlite@0.3.0-alpha.0':
+  '@useverdict/sqlite@0.3.0-alpha.1':
     dependencies:
-      '@useverdict/engine': 0.3.0-alpha.0
+      '@useverdict/engine': 0.3.0-alpha.1
       '@useverdict/values': 0.1.0
 
   '@useverdict/values@0.1.0': {}
 
-  '@useverdict/verdict@0.3.0-alpha.0(pg@8.23.1)':
+  '@useverdict/verdict@0.3.0-alpha.1(pg@8.23.1)':
     dependencies:
-      '@useverdict/engine': 0.3.0-alpha.0
-      '@useverdict/language': 0.3.0-alpha.0
-      '@useverdict/postgres': 0.3.0-alpha.0(pg@8.23.1)
+      '@useverdict/engine': 0.3.0-alpha.1
+      '@useverdict/language': 0.3.0-alpha.1
+      '@useverdict/postgres': 0.3.0-alpha.1(pg@8.23.1)
     transitivePeerDependencies:
       - '@neondatabase/serverless'
+      - '@prisma/client'
       - bun-types
+      - drizzle-orm
+      - kysely
       - pg
       - postgres
 

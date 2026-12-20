@@ -29,7 +29,7 @@ import {
  * such as `@useverdict/postgres` and `@useverdict/sqlite`). On `sqlite-split`, `sql.exists` and
  * `sql.enumerate` are therefore evaluated through the same compiled split-store client (`filter`
  * and `enumerate` intersected with `candidateDomain`), while `postgres-1to1` compiles and executes
- * real `client.sql.exists` and `client.sql.enumerate` SQL fragments against PostgreSQL.
+ * real `client.sql.isAuthorized` and `client.sql.authorizedIds` SQL fragments against PostgreSQL.
  */
 export const SQLITE_SPLIT_SQL_COMPOSITION_NOTE =
   "SqliteSplitFactStore lacks client.sql composition; sql.exists/sql.enumerate evaluate via the compiled split-store client over candidateDomain (real client.sql.* runs on postgres-1to1).";
