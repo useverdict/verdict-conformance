@@ -1,0 +1,84 @@
+name: Changesets
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changesets-main
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - id: release-metadata
+        name: Compute release PR title and commit message
+        run: |
+          status_file="${RUNNER_TEMP:-/tmp}/changeset-status.json"
+          pnpm changeset status --output="$status_file"
+          STATUS_FILE="$status_file" node --input-type=module - <<'EOF'
+          import { randomBytes } from "node:crypto";
+          import { appendFileSync, readFileSync } from "node:fs";
+
+          const status = JSON.parse(readFileSync(process.env.STATUS_FILE, "utf8"));
+          const releases = (status.releases ?? [])
+            .filter((release) => release.type !== "none")
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+          const title =
+            releases.length === 1
+              ? `Release \`${releases[0].name}@v${releases[0].newVersion}\``
+              : "Release";
+
+          const commit =
+            releases.length > 1
+              ? [
+                  title,
+                  "",
+                  ...releases.map((release) => `- \`${release.name}@v${release.newVersion}\``),
+                ].join("\n")
+              : title;
+
+          const delimiter = `EOF_${randomBytes(12).toString("hex")}`;
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            [
+              `title<<${delimiter}`,
+              title,
+              delimiter,
+              `commit<<${delimiter}`,
+              commit,
+              delimiter,
+              "",
+            ].join("\n"),
+          );
+          EOF
+      - name: Create or update version PR
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          pr-title: ${{ steps.release-metadata.outputs.title }}
+          commit-message: ${{ steps.release-metadata.outputs.commit }}
+          version-script: pnpm changeset:version
