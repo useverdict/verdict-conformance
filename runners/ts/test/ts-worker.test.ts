@@ -4,7 +4,9 @@ import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as language from "@useverdict/language";
+vi.mock("@useverdict/language", { spy: true });
 import { evaluateBundle } from "@useverdict/oracle";
 import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
 import { diffRequestResults, generateBundle } from "verdict-conformance-fuzzer";
@@ -715,6 +717,18 @@ describe("verdict-conformance-ts-worker", () => {
       expect(sqResponses[1]!.error.code).toBe("UNSUPPORTED_BUNDLE");
     }
   }, 30_000);
+
+  it("propagates unexpected internal exceptions during policy validation", () => {
+    const error = new TypeError("unexpected internal exception");
+    const parse = vi.spyOn(language, "parseProgram").mockImplementationOnce(() => {
+      throw error;
+    });
+    try {
+      expect(() => evaluateNegativeVd("declare direct(User, Document);")).toThrow(error);
+    } finally {
+      parse.mockRestore();
+    }
+  });
 
   it("rejects malformed .vd programs cleanly via evaluateNegativeVd and --negative-stdio", async () => {
     const malformedInputs = [

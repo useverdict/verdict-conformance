@@ -384,6 +384,24 @@ test("negative mutator is deterministic and covers the untyped-table-arg panic s
   expect(declaresUntypedTableArg('@table("t", c0: "bigint") declare ok_int(int);')).toBe(false);
 });
 
+test("host SQL mutations use valid PostgreSQL policies", async () => {
+  const cases = Array.from({ length: 120 }, (_, i) => generateNegativeCase(`neg-host-${i}`));
+  const sqlCases = cases.filter((c) => c.inlineSql !== undefined);
+  expect(sqlCases.length).toBeGreaterThan(0);
+  const worker = createNegativeWorker("ts");
+  try {
+    for (const c of sqlCases) {
+      expect(c.mutation).toBe("host-sql");
+      expect(
+        await worker.evaluate({ id: c.id, policyVd: c.policyVd, mutation: c.mutation }, 5000),
+      ).toMatchObject({ ok: true, rejected: false });
+      expect(await worker.evaluate(c, 5000)).toMatchObject({ ok: true, rejected: true });
+    }
+  } finally {
+    await worker.close();
+  }
+});
+
 test("per-request watchdog kills a hung negative worker and fails fatally with HANG", async () => {
   const child = spawn(process.execPath, ["-e", "process.stdin.resume();"], {
     stdio: ["pipe", "pipe", "pipe"],
