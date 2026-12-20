@@ -53,7 +53,7 @@ jobs:
           retention-days: 1
 
   conformance:
-    name: Conformance (${{ inputs.sdk }}, ${{ inputs.mode }})
+    name: Conformance (${{ inputs.sdk }})
     needs: lean
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -117,10 +117,11 @@ jobs:
       - name: Build Go worker
         if: inputs.sdk == 'go'
         run: |
+          SDK_DIR="$(cd sdk && pwd)"
           pnpm --dir conformance install --frozen-lockfile
           pnpm --dir conformance build
           cd conformance/runners/go
-          go mod edit -replace useverdict.dev/go/verdict=../../../sdk
+          go mod edit -replace "useverdict.dev/go/verdict=${SDK_DIR}"
           go mod tidy
           CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .
       - name: Build and pack TypeScript SDK
