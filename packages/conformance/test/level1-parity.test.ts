@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { evaluateBundle, validateSemanticBundle } from "@useverdict/oracle";
 import type { SemanticBundle } from "@useverdict/oracle";
 import { assessLevel1Result, campaignBundle, crossOperationMismatch } from "../src/level1.js";
-import { workspaceRoot } from "../src/targets.js";
+const workspaceRoot = resolve(import.meta.dirname, "../../..");
 
 test("campaign cases preserve sequential requests and cross-operation parity", () => {
   for (let i = 0; i < 100; i++) {

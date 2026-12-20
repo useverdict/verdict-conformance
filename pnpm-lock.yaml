@@ -187,12 +187,25 @@ importers:
 
   harness/fuzzer:
     dependencies:
+      '@useverdict/conformance':
+        specifier: workspace:*
+        version: link:../../packages/conformance
       '@useverdict/oracle':
         specifier: workspace:*
         version: link:../../packages/oracle
       verdict-conformance-souffle:
         specifier: workspace:*
         version: link:../../runners/souffle
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.5
+        version: 24.19.5
+
+  packages/conformance:
+    dependencies:
+      '@useverdict/oracle':
+        specifier: workspace:*
+        version: link:../oracle
     devDependencies:
       '@types/node':
         specifier: ^24.19.5

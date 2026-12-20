@@ -1,19 +1,24 @@
+import {
+  recordPassingResult,
+  assessLevel2Result,
+  campaignLevel2Bundle,
+  crossOperationMismatch,
+  shrinkBundle,
+} from "@useverdict/conformance";
+export { assessLevel2Result, campaignLevel2Bundle } from "@useverdict/conformance";
+import type {
+  Score as CampaignScore,
+  TargetRequestResult,
+  TargetWorkerResponse,
+} from "@useverdict/conformance";
 import type { SdkFilter } from "./targets.js";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import type { RequestResult, SemanticBundle } from "@useverdict/oracle";
-import type { TargetRequestResult, TargetWorkerResponse } from "./coordinator.js";
-import { diffRequestResults, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
-import { generateBundle } from "./generator.js";
-import {
-  crossOperationMismatch,
-  isBigintComparison,
-  isMissingRelationRegression,
-  isOuterColumnInitPlanRegression,
-} from "./level1.js";
-import { shrinkBundle } from "./shrinker.js";
+
+import { evaluateLeanSync, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
 import {
   createLevel2Target,
   evaluateAotBatch,
@@ -29,24 +34,13 @@ const ENGINES = ["lean", ...PG_SDK_ENGINES, ...SQLITE_SDK_ENGINES, ...AOT_ENGINE
 
 /** SDK subprocess targets (Level 2) driven over persistent NDJSON stdio workers. */
 export type Level2SdkEngine = (typeof PG_SDK_ENGINES)[number] | (typeof SQLITE_SDK_ENGINES)[number];
-/** Non-Triad engines: SDK subprocess targets plus the two batched AOT modes. */
+/** SDK engines: SDK subprocess targets plus the two batched AOT modes. */
 export type NonTriadEngine = Level2SdkEngine | (typeof AOT_ENGINES)[number];
 
 /** Engine names of the Level 2 campaign; PG and SQLite SDK targets are dialect-scoped. */
 export type Level2Engine = (typeof ENGINES)[number];
 
-type Score = {
-  passed: number;
-  failed: number;
-  skipped: number;
-  partial: number;
-  verifiedInlineOperations: number;
-  unsupportedOperations: number;
-  unsupportedReasons: Record<string, number>;
-  elapsedMs: number;
-  signatures: Record<string, number>;
-  skipReasons: Record<string, number>;
-};
+type Score = CampaignScore & { elapsedMs: number; skipReasons: Record<string, number> };
 
 export type Level2Options = {
   sdk?: SdkFilter;
@@ -84,8 +78,6 @@ const REPRODUCER_DIRECTORY: Record<NonTriadEngine, string> = {
   "go-aot-shared": "go-0.3.0-alpha.10",
 };
 
-type Level2Failure = { signature: string; detail: string; known: boolean };
-
 type Level2Task = { dialect: "pg" | "sqlite"; seed: string };
 
 /** Only `sqlite-mapped` runs the SQLite dialect bundles; every other SDK runs PostgreSQL. */
@@ -100,201 +92,11 @@ const DIALECT_BY_ENGINE: Record<NonTriadEngine, "pg" | "sqlite"> = {
 };
 
 /**
- * Build one SDK Level 2 campaign bundle: PostgreSQL or SQLite mapped physical tables
- * (including mapped `timestamptz:s`/`timestamptz:ms` on logical `int` for PG seeds) with
- * cross-operation `authorize` parity checks appended per filter candidate.
- */
-export function campaignLevel2Bundle(seed: string, dialect: "pg" | "sqlite"): SemanticBundle {
-  const bundle = generateBundle({
-    seed,
-    level: "physical-sql",
-    dialect,
-    mappedTimestamptzInt: true,
-  });
-  for (const request of bundle.requests) {
-    const filter = request.operations.find((op) => op.kind === "filter");
-    if (!filter || filter.kind !== "filter") throw new Error(`Missing filter operation in ${seed}`);
-    const seen = new Set<string>();
-    let parity = 0;
-    for (const resource of filter.candidates) {
-      const key = JSON.stringify(resource);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      request.operations.push({
-        id: `parity_auth_${parity++}`,
-        kind: "authorize",
-        actor: filter.actor,
-        action: filter.action,
-        resource,
-      });
-    }
-  }
-  return bundle;
-}
-
-/**
- * Classify a Level 2 SDK discrepancy against Lean 4. Returns null when the engine agrees.
- *
- * Zero bug masking: only the tightly modeled, documented upstream regressions are `known`;
- * every other difference (including every `verdict-go` difference) stays unknown and fatal.
- */
-export function assessLevel2Result(
-  engine: NonTriadEngine,
-  bundle: SemanticBundle,
-  expected: RequestResult[],
-  response: TargetWorkerResponse,
-): Level2Failure | null {
-  if (!response.ok) return classifyLevel2Error(engine, bundle, response.error);
-  const allowUnsupported = engine === "go-sqlgen-inline";
-  const detail = diffRequestResults("lean", expected, engine, response.requests, allowUnsupported);
-  const intra = crossOperationMismatch(bundle, response.requests, allowUnsupported);
-  if (allowUnsupported) {
-    for (const [r, request] of response.requests.entries()) {
-      for (const [o, output] of request.operations.entries()) {
-        if (output.result.kind !== "unsupported") continue;
-        const op = bundle.requests[r]?.operations[o];
-        const reason = output.result.reason;
-        if (
-          !(
-            reason === "context-relation" &&
-            (op?.kind === "sql.exists" || op?.kind === "sql.enumerate")
-          ) &&
-          !(reason === "mixed-storage-authorized-ids" && op?.kind === "sql.enumerate")
-        ) {
-          return {
-            signature: "unexpected-unsupported-operation",
-            detail: `${request.id}/${output.id}: ${reason}`,
-            known: false,
-          };
-        }
-      }
-    }
-  }
-  if (!detail && !intra) return null;
-  if (
-    engine === "postgres-mapped" &&
-    detail &&
-    isOuterColumnInitPlanRegression(bundle, expected, response.requests)
-  ) {
-    return { signature: "pg-outer-column-initplan", detail, known: true };
-  }
-  if (engine === "sqlite-mapped" && isBigintComparison(bundle, expected, response.requests)) {
-    return {
-      signature: "sqlite-bigint-global",
-      detail: detail ?? intra!,
-      known: true,
-    };
-  }
-  return { signature: "result-mismatch", detail: detail ?? intra!, known: false };
-}
-
-function classifyLevel2Error(
-  engine: NonTriadEngine,
-  bundle: SemanticBundle,
-  error: { code: string; message: string },
-): Level2Failure {
-  const { code, message } = error;
-  if (engine === "postgres-mapped") {
-    if (
-      /sql\.exists.*clause-scope|sql\.exists.*Clause goal must use the clause scope/s.test(message)
-    ) {
-      return { signature: "pg-clause-scope", detail: message, known: true };
-    }
-    if (
-      /(?:authorize|enumerate|filter|query|sql\.exists|sql\.enumerate).*\[(?:08P01|sql-query-failed)\].*bind message supplies .* parameters.*requires/s.test(
-        message,
-      )
-    ) {
-      return { signature: "pg-parameter-count", detail: message, known: false };
-    }
-    if (isMissingRelationRegression(bundle, code, message))
-      return { signature: "pg-missing-relation", detail: message, known: true };
-    return {
-      signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
-      detail: message,
-      known: false,
-    };
-  }
-  if (engine === "sqlite-mapped") {
-    if (message.includes("unsupported-subquery-comparison")) {
-      return { signature: "sqlite-subquery-comparison", detail: message, known: true };
-    }
-    return {
-      signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
-      detail: message,
-      known: false,
-    };
-  }
-  if (code === "UNSUPPORTED_CAPABILITY") {
-    if (engine === "go-sqlgen-inline" && message.startsWith("sqlgen ")) {
-      // sqlgen template expansion boundary (e.g. policies reaching @context predicates);
-      // counted as a clean skip by the caller, never a silent pass.
-      return { signature: "sqlgen-unsupported-capability", detail: message, known: false };
-    }
-    return { signature: "go-unsupported-capability", detail: message, known: false };
-  }
-  if (
-    engine === "go-sqlgen-inline" &&
-    message.includes("operator does not exist: text = uuid") &&
-    isEmptyAllowUuidEnumerate(bundle)
-  ) {
-    return { signature: "sqlgen-empty-allow-uuid", detail: message, known: false };
-  }
-  return {
-    signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
-    detail: message,
-    known: false,
-  };
-}
-
-/**
- * Structural guard for the known `verdict-go@v0.3.0-alpha.10` `sqlgen-empty-allow-uuid`
- * regression: an `sql.enumerate` over an entity whose every mapped column is a single
- * `uuid` storage while the operation's action has zero matching `allow` rules, so
- * `verdict.authorized_ids` expands to `SELECT NULL::text AS "value" WHERE FALSE` and the
- * join fails with PG 42883 `operator does not exist: text = uuid`.
- */
-function isEmptyAllowUuidEnumerate(bundle: SemanticBundle): boolean {
-  const allowActions = new Set<string>();
-  for (const rule of bundle.rules.allows) {
-    const actionTerm = rule.head.terms[1];
-    if (!actionTerm || actionTerm.kind !== "const" || actionTerm.value.kind !== "string") {
-      // A non-constant action term (variable or global) can match any action.
-      return false;
-    }
-    allowActions.add(actionTerm.value.value);
-  }
-  const sqlTypesByColumn = new Map<string, string>();
-  for (const table of bundle.physicalTables) {
-    for (const col of table.columns)
-      sqlTypesByColumn.set(`${table.tableName}.${col.name}`, col.sqlType);
-  }
-  for (const request of bundle.requests) {
-    for (const op of request.operations) {
-      if (op.kind !== "sql.enumerate") continue;
-      if (allowActions.has(op.action)) continue;
-      const resourceType = op.resourceType;
-      if (!bundle.declarations.entities.includes(resourceType)) continue;
-      const storageTypes = new Set<string>();
-      for (const mapping of bundle.declarations.tables) {
-        for (const col of mapping.columns) {
-          if (col.termType !== resourceType) continue;
-          storageTypes.add(sqlTypesByColumn.get(`${mapping.tableName}.${col.column}`) ?? "text");
-        }
-      }
-      if (storageTypes.size === 1 && storageTypes.has("uuid")) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Run the full Level 2 physical-SQL certification campaign: the Oracle Triad plus every
+ * Run the Level 2 physical-SQL certification campaign against Lean for every
  * released SDK target over PostgreSQL and SQLite Level 2 seeds, then the batched Go AOT
  * targets over both `pgx` and `stdsql` drivers.
  *
- * Fail-fast rules: any Oracle Triad mismatch is immediately fatal and skips the SDK targets
- * for the batch; any unrecognized `verdict-go` or `@useverdict/*` discrepancy is fatal and
+ * A Lean cross-operation parity mismatch is fatal; any unrecognized `verdict-go` or `@useverdict/*` discrepancy is fatal and
  * gets delta-shrunk and Lean-verified into `reproducers/`; modeled regressions are fatal
  * under `--strict`. Documented capability skips (`UNSUPPORTED_BUNDLE`, `UNSUPPORTED_CAPABILITY`
  * on `sqlgen` policies) are counted, never silently passed.
@@ -384,26 +186,9 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
         return;
       }
     }
-    const failure = assessLevel2Result(engine, bundle, expected, response);
+    const failure = assessLevel2Result(engine, bundle, expected, response, evaluateLeanSync);
     if (!failure) {
-      const score = scores[engine];
-      let unsupported = 0;
-      if (engine === "go-sqlgen-inline" && response.ok) {
-        for (const [r, request] of response.requests.entries()) {
-          for (const [o, output] of request.operations.entries()) {
-            if (output.result.kind === "unsupported") {
-              unsupported++;
-              const reason = output.result.reason;
-              score.unsupportedReasons[reason] = (score.unsupportedReasons[reason] ?? 0) + 1;
-            } else if (bundle.requests[r]!.operations[o]!.kind.startsWith("sql.")) {
-              score.verifiedInlineOperations++;
-            }
-          }
-        }
-      }
-      score.unsupportedOperations += unsupported;
-      if (unsupported) score.partial++;
-      else score.passed++;
+      recordPassingResult(scores[engine], engine, bundle, response);
       return;
     }
     const score = scores[engine];
@@ -431,7 +216,13 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
       );
       const reproduces = async (candidate: SemanticBundle) => {
         const actual = await evaluate(candidate);
-        const next = assessLevel2Result(engine, candidate, await lean.evaluate(candidate), actual);
+        const next = assessLevel2Result(
+          engine,
+          candidate,
+          await lean.evaluate(candidate),
+          actual,
+          evaluateLeanSync,
+        );
         return next?.signature === failure.signature && next.known === failure.known;
       };
       const job = (async () => {
@@ -473,19 +264,16 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
           for (const bundle of bundles) results.push(await lean.evaluate(bundle));
           return results;
         });
-        for (let i = 0; i < bundles.length; i++) {
-          const bundle = bundles[i]!;
-          const expected = leanResults[i]!;
-          const leanIntra = crossOperationMismatch(bundle, expected);
-          if (leanIntra) {
-            scores["lean"].failed++;
+        for (const [i, bundle] of bundles.entries()) {
+          const mismatch = crossOperationMismatch(bundle, leanResults[i]!);
+          if (mismatch) {
+            scores.lean.failed++;
             fatal = true;
-            console.error(`lean seed=${bundle.seed}: ${leanIntra}`);
+            console.error(mismatch);
             return;
           }
-          scores["lean"].passed++;
+          scores.lean.passed++;
         }
-
         // SDK targets: each dialect-appropriate worker evaluates the batch sequentially,
         // all workers in parallel.
         const responses = await Promise.all(

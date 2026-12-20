@@ -1,9 +1,12 @@
-import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
-import type { TargetRequestResult, WorkerResponseFor } from "./coordinator.js";
-import { LeanSpecWorker, WorkerFailure } from "./coordinator.js";
+import {
+  BundleWorker as LeanSpecWorker,
+  evaluateAotBatch as runAotBatch,
+} from "@useverdict/conformance";
+import type { TargetRequestResult } from "@useverdict/conformance";
+import type { SemanticBundle } from "@useverdict/oracle";
+export { evaluateTarget } from "@useverdict/conformance";
 
 export const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 export const goBinary = resolve(workspaceRoot, "runners/go/bin/verdict-go-worker");
@@ -46,31 +49,23 @@ export function createTarget(target: SdkTarget): LeanSpecWorker {
 export function createLevel2Target(target: Level2SdkTarget): LeanSpecWorker<TargetRequestResult> {
   switch (target) {
     case "go-pgx":
-      return new LeanSpecWorker<TargetRequestResult>(
-        goBinary,
-        ["--stdio", "--adapter", "pgx"],
-        target,
-      );
+      return new LeanSpecWorker(goBinary, ["--stdio", "--adapter", "pgx"], target);
     case "go-stdsql":
-      return new LeanSpecWorker<TargetRequestResult>(
-        goBinary,
-        ["--stdio", "--adapter", "stdsql"],
-        target,
-      );
+      return new LeanSpecWorker(goBinary, ["--stdio", "--adapter", "stdsql"], target);
     case "go-sqlgen-inline":
-      return new LeanSpecWorker<TargetRequestResult>(
+      return new LeanSpecWorker(
         goBinary,
         ["--stdio", "--adapter", "pgx", "--sqlgen-inline"],
         target,
       );
     case "postgres-mapped":
-      return new LeanSpecWorker<TargetRequestResult>(
+      return new LeanSpecWorker(
         process.execPath,
         [tsCli, "--stdio", "--backend", "postgres-mapped"],
         target,
       );
     case "sqlite-mapped":
-      return new LeanSpecWorker<TargetRequestResult>(
+      return new LeanSpecWorker(
         process.execPath,
         [tsCli, "--stdio", "--backend", "sqlite-mapped"],
         target,
@@ -78,65 +73,11 @@ export function createLevel2Target(target: Level2SdkTarget): LeanSpecWorker<Targ
   }
 }
 
-/** Preserve worker error codes so capability and execution failures are distinguishable. */
-export async function evaluateTarget<R extends TargetRequestResult>(
-  worker: LeanSpecWorker<R>,
-  bundle: SemanticBundle,
-): Promise<WorkerResponseFor<R>> {
-  try {
-    return { id: bundle.seed, ok: true, requests: await worker.evaluate(bundle) };
-  } catch (error) {
-    if (!(error instanceof WorkerFailure)) throw error;
-    return { id: bundle.seed, ok: false, error: { code: error.code, message: error.message } };
-  }
-}
-
-export type AotResult = { mode: "specialized" | "shared"; responses: WorkerResponse[] };
-
-/** Compile a batch of policies once in each AOT mode and execute their sequential requests. */
-export async function evaluateAotBatch(
-  bundles: SemanticBundle[],
-  driver: "pgx" | "stdsql" = "pgx",
-): Promise<AotResult[]> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(goBinary, ["--aot-batch", "--aot-mode", "both", "--aot-driver", driver], {
-      cwd: resolve(workspaceRoot, "runners/go"),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk;
-    });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    child.on("error", reject);
-    child.stdin.on("error", reject);
-    child.on("close", (code) => {
-      if (code !== 0) return reject(new Error(`AOT batch exited ${code}: ${stderr}`));
-      try {
-        const results = JSON.parse(stdout) as AotResult[];
-        if (
-          results.length !== 2 ||
-          !results.some((r) => r.mode === "specialized") ||
-          !results.some((r) => r.mode === "shared")
-        )
-          throw new Error("Missing AOT mode");
-        for (const result of results) {
-          if (
-            result.responses.length !== bundles.length ||
-            result.responses.some((r, i) => r.id !== bundles[i]!.seed)
-          )
-            throw new Error(`Invalid AOT responses for ${result.mode}`);
-        }
-        resolvePromise(results);
-      } catch (error) {
-        reject(error);
-      }
-    });
-    child.stdin.end(
-      bundles.map((bundle) => JSON.stringify({ id: bundle.seed, bundle })).join("\n") + "\n",
-    );
+export function evaluateAotBatch(bundles: SemanticBundle[], driver: "pgx" | "stdsql" = "pgx") {
+  return runAotBatch(bundles, {
+    name: driver,
+    executable: goBinary,
+    args: ["--aot-batch", "--aot-mode", "both", "--aot-driver", driver],
+    cwd: resolve(workspaceRoot, "runners/go"),
   });
 }

@@ -1,0 +1,61 @@
+{
+  "name": "@useverdict/conformance",
+  "version": "0.1.0",
+  "description": "Portable differential fuzzing and conformance CLI for Verdict SDKs",
+  "keywords": [
+    "authorization",
+    "conformance",
+    "datalog",
+    "differential-testing",
+    "oracle",
+    "sql",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict-conformance/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict-conformance.git",
+    "directory": "packages/conformance"
+  },
+  "bin": {
+    "verdict-conformance": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "fixtures",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check:package": "node ../../scripts/check-package.mjs"
+  },
+  "dependencies": {
+    "@useverdict/oracle": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

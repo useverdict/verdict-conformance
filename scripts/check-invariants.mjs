@@ -62,24 +62,42 @@ for (const file of files("lean").filter((path) => path.endsWith(".lean"))) {
   if (/\b(?:sorry|admit)\b|\baxiom\s+[\w-￿]/.test(source))
     errors.push(`${file}: forbidden Lean declaration or placeholder`);
 }
-const manifest = JSON.parse(readFileSync("packages/oracle/package.json", "utf8"));
-if (manifest.publishConfig?.access !== "public") errors.push("Oracle must have public access");
 const forbidden = ["engine", "language", "postgres", "sqlite", "verdict", "runtime", "cli"].map(
   (name) => `@useverdict/${name}`,
 );
-for (const field of [
-  "dependencies",
-  "devDependencies",
-  "peerDependencies",
-  "optionalDependencies",
-]) {
-  for (const name of forbidden)
-    if (Object.hasOwn(manifest[field] ?? {}, name)) errors.push(`Forbidden dependency: ${name}`);
-}
-for (const file of files("packages/oracle/src")) {
-  const source = readFileSync(file, "utf8");
-  for (const name of forbidden)
-    if (source.includes(name)) errors.push(`${file}: forbidden reference ${name}`);
+forbidden.push("verdict-conformance-souffle");
+for (const pkg of ["oracle", "conformance"]) {
+  const manifest = JSON.parse(readFileSync("packages/" + pkg + "/package.json", "utf8"));
+  if (manifest.license !== "Apache-2.0" || manifest.publishConfig?.access !== "public")
+    errors.push(pkg + " must be public Apache-2.0");
+  const runtime = Object.entries(manifest.dependencies ?? {});
+  if (
+    Object.keys(manifest.optionalDependencies ?? {}).length ||
+    Object.keys(manifest.peerDependencies ?? {}).length
+  )
+    errors.push(pkg + " has unexpected optional or peer dependencies");
+  if (
+    pkg === "oracle"
+      ? runtime.length !== 0
+      : runtime.length !== 1 ||
+        runtime[0]?.[0] !== "@useverdict/oracle" ||
+        runtime[0]?.[1] !== "workspace:*"
+  )
+    errors.push(pkg + " has unexpected runtime dependencies");
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ]) {
+    for (const name of forbidden)
+      if (Object.hasOwn(manifest[field] ?? {}, name)) errors.push(`Forbidden dependency: ${name}`);
+  }
+  for (const file of files("packages/" + pkg + "/src")) {
+    const source = readFileSync(file, "utf8");
+    for (const name of forbidden)
+      if (source.includes(name)) errors.push(`${file}: forbidden reference ${name}`);
+  }
 }
 if (errors.length) throw new Error(errors.join("\n"));
 console.log("Invariants verified.");
