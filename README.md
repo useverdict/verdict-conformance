@@ -121,7 +121,7 @@ Prerequisites: Node.js 24+, `pnpm` 12.8.1+, Lean 4 (`elan` / `lake`), Soufflé (
 Verify the Lean 4 proofs and build the executable specification (fails if any proof is incomplete or uses `sorry`):
 
 ```bash
-cd lean/verdict-spec && lake build
+(cd lean/verdict-spec && lake build)
 ```
 
 Run workspace formatting, lint, builds, typechecks, and unit tests:

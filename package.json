@@ -14,7 +14,8 @@
     "fuzz:level2": "tsx harness/fuzzer/src/cli.ts --level2",
     "fuzz:negative": "tsx harness/fuzzer/src/cli.ts --negative",
     "fuzz:triad": "tsx harness/fuzzer/src/cli.ts",
-    "check": "pnpm format:check && pnpm lint && pnpm build && pnpm typecheck && pnpm test"
+    "check:invariants": "node scripts/check-invariants.mjs",
+    "check": "pnpm format:check && pnpm lint && pnpm build && pnpm typecheck && pnpm test && pnpm check:invariants"
   },
   "devDependencies": {
     "oxfmt": "0.41.0",

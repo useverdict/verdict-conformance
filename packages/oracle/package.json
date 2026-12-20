@@ -1,7 +1,26 @@
 {
   "name": "@useverdict/oracle",
   "version": "0.1.0",
+  "description": "Dependency-free reference evaluator for Verdict SemanticBundle conformance",
+  "keywords": [
+    "authorization",
+    "conformance",
+    "datalog",
+    "differential-testing",
+    "oracle",
+    "sql",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict-conformance/issues"
+  },
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict-conformance.git",
+    "directory": "packages/oracle"
+  },
   "bin": {
     "verdict-oracle": "./dist/cli.js"
   },
@@ -15,7 +34,8 @@
   "types": "./dist/index.d.ts",
   "exports": "./dist/index.js",
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -24,5 +44,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.5"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

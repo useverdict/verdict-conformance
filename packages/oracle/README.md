@@ -2,7 +2,7 @@
 
 `@useverdict/oracle` is a compact, straightforward, dependency-free TypeScript reference oracle for Verdict policy semantics. It implements naive stratified least-fixed-point evaluation and in-memory physical table projection with zero imports from Verdict compilers, parsers, or database drivers.
 
-In [`verdict-conformance`](../../README.md), `@useverdict/oracle` runs alongside the Lean 4 `verdict-spec` executable oracle and 64-bit Soufflé as part of the independent reference oracles, requiring 100% agreement on every `SemanticBundle` before any production SQL compiler is evaluated.
+In [`useverdict/verdict-conformance`](https://github.com/useverdict/verdict-conformance), `@useverdict/oracle` runs alongside the Lean 4 `verdict-spec` executable oracle and 64-bit Soufflé as part of the independent reference oracles, requiring 100% agreement on every `SemanticBundle` before any production SQL compiler is evaluated.
 
 ## Programmatic use
 

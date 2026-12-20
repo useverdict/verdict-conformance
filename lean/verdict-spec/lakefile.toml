@@ -1,5 +1,6 @@
 name = "verdict-spec"
 version = "0.1.0"
+moreLeanArgs = ["-DwarningAsError=true"]
 defaultTargets = ["VerdictSpec", "verdict-spec"]
 
 [[lean_lib]]
