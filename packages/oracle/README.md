@@ -1,29 +1,68 @@
-# @useverdict/oracle
+# `@useverdict/oracle`
 
-Evaluate Verdict semantic bundles directly in TypeScript to obtain reference answers for conformance tests. The oracle computes a stratified least fixed point over finite sets of facts and supports nullable table projection, authorization, enumeration, filtering, and queries.
+`@useverdict/oracle` is a compact, straightforward, dependency-free TypeScript reference oracle for Verdict policy semantics. It implements naive stratified least-fixed-point evaluation and in-memory physical table projection with zero imports from Verdict compilers, parsers, or database drivers.
+
+In [`verdict-conformance`](../../README.md), `@useverdict/oracle` runs alongside the Lean 4 `verdict-spec` executable oracle and 64-bit Soufflé as part of the independent reference oracles, requiring 100% agreement on every `SemanticBundle` before any production SQL compiler is evaluated.
 
 ## Programmatic use
+
+`evaluateBundle` validates and synchronously evaluates a v1 `SemanticBundle`, returning one `RequestResult` per request. `validateSemanticBundle` validates an unknown payload and narrows its TypeScript type without running evaluation.
 
 ```ts
 import { evaluateBundle, validateSemanticBundle } from "@useverdict/oracle";
 
-const bundle: unknown = JSON.parse(bundleJson);
-validateSemanticBundle(bundle);
-const requests = evaluateBundle(bundle);
+const payload: unknown = JSON.parse(rawJson);
+validateSemanticBundle(payload);
+
+const results = evaluateBundle(payload);
 ```
 
-Each request receives its own runtime bindings and context facts. Authorization requires a matching allow tuple and the absence of a matching deny tuple. Set results use canonical typed ordering, while filtering preserves the order and multiplicity of authorized candidates.
+All v1 `SemanticBundle` wire types (`SemanticBundle`, `GroundValue`, `RequestResult`, `OperationResult`, `WorkerRequest`, `WorkerResponse`) are exported from the package root. Signed 64-bit integers and timestamp epoch microseconds are encoded as decimal strings on the wire so values outside JavaScript's `Number.MAX_SAFE_INTEGER` don't lose precision.
 
-The version 1 wire types are exported from the package. Integers and timestamp epoch microseconds use signed 64-bit decimal strings. The bundle's structured rules and facts are the inputs to evaluation.
+## Evaluated semantics
 
-## Worker protocol
+- **Stratified deduction:** Evaluates positive recursion, stratified negation, conjunctions, disjunctions, wildcards, and equality bindings to a finite least fixed point.
+- **Physical table projection:** Applies table filters in memory, drops rows with `NULL` or missing mapped columns, projects typed entity identities, and deduplicates projected facts.
+- **Authorization and isolation:** Enforces default-deny with explicit deny dominance, computing an isolated closure per request from its runtime bindings and context facts.
+- **Canonical ordering:** Sorts and deduplicates set-valued results (numeric order for 64-bit integers and timestamps, UTF-8 byte order for strings). `filter` preserves input candidate order and duplicates.
+- **Strict validation:** Rejects undeclared references, unsafe rules, mismatched operand types, invalid global bindings, ineligible context facts, and unstratifiable negation before evaluation.
 
-Build the package with `pnpm --filter @useverdict/oracle build` and run:
+Supported request operations:
+
+| Operation `kind` | Result `kind` | Behavior                                                                                |
+| ---------------- | ------------- | --------------------------------------------------------------------------------------- |
+| `authorize`      | `boolean`     | `true` if an allow tuple is derived and no matching deny tuple is derived               |
+| `enumerate`      | `values`      | Canonical set of authorized resources of the requested entity type                      |
+| `filter`         | `values`      | Authorized subset of input candidates, preserving input order and duplicates            |
+| `sql.exists`     | `values`      | Canonical set of authorized members from `candidateDomain`                              |
+| `sql.enumerate`  | `values`      | Canonical set of authorized members from `candidateDomain` of the requested entity type |
+| `query`          | `tuples`      | Canonical set of tuples projected onto the operation's free variables                   |
+
+## Worker protocol (`--stdio`)
+
+Build the package and start the persistent line-delimited JSON worker:
 
 ```sh
+pnpm --filter @useverdict/oracle build
 node packages/oracle/dist/cli.js --stdio
 ```
 
-Send one JSON object conforming to `WorkerRequest` per line with an ID and a semantic bundle. The worker writes one `WorkerResponse` per line, containing the same ID and either request results or a structured error. Validation errors throw in the programmatic API.
+When installed as a package, the same worker is exposed as `verdict-oracle --stdio`.
 
-The package is licensed under Apache-2.0.
+Each input line is a `WorkerRequest` whose `bundle` field is a complete v1 `SemanticBundle` object:
+
+```json
+{ "id": "req-1", "bundle": { "version": 1, "...": "v1 SemanticBundle fields" } }
+```
+
+Each output line is a `WorkerResponse`:
+
+```json
+{ "id": "req-1", "ok": true, "requests": [] }
+```
+
+On validation or protocol errors, the worker emits `{"id":"req-1","ok":false,"error":{"code":"...","message":"..."}}` and continues processing subsequent lines.
+
+## License
+
+Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
