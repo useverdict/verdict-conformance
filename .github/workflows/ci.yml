@@ -85,6 +85,7 @@ jobs:
       - run: CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .
         working-directory: runners/go
       - run: pnpm check
+      - run: pnpm check:packages
       - run: CGO_ENABLED=0 go test ./...
         working-directory: runners/go
       - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2
