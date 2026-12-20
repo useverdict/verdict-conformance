@@ -13,6 +13,7 @@ import type {
   SemanticBundle,
   WorkerResponse,
 } from "@useverdict/oracle";
+import type { TargetRequestResult } from "./coordinator.js";
 import { diffRequestResults, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
 import { generateBundle } from "./generator.js";
 import { shrinkBundle } from "./shrinker.js";
@@ -279,12 +280,23 @@ function unique(values: GroundValue[]): GroundValue[] {
 /** Assert authorization decisions over the candidate domain and exact filter sequence. */
 export function crossOperationMismatch(
   bundle: SemanticBundle,
-  results: RequestResult[],
+  results: TargetRequestResult[],
+  allowUnsupportedTarget = false,
 ): string | null {
   for (const [r, request] of bundle.requests.entries()) {
     const returned = results[r];
     if (!returned || returned.id !== request.id) return `Missing request ${request.id}`;
     const operations = new Map(returned.operations.map((op) => [op.id, op.result]));
+    for (const output of returned.operations) {
+      if (output.result.kind !== "unsupported") continue;
+      const op = request.operations.find((candidate) => candidate.id === output.id);
+      if (
+        !allowUnsupportedTarget ||
+        !output.result.reason?.trim() ||
+        (op?.kind !== "sql.exists" && op?.kind !== "sql.enumerate")
+      )
+        return `${request.id}/${output.id} unexpected unsupported result`;
+    }
     const filter = request.operations.find((op) => op.kind === "filter");
     if (!filter || filter.kind !== "filter") continue;
     const domain = unique(filter.candidates);
@@ -312,6 +324,7 @@ export function crossOperationMismatch(
       )
         continue;
       const actual = operations.get(op.id);
+      if (actual?.kind === "unsupported") continue;
       const typed = (v: GroundValue) =>
         v.kind === "identity" &&
         v.entityType ===
@@ -464,7 +477,7 @@ export function isMissingRelationRegression(
 export function isOuterColumnInitPlanRegression(
   bundle: SemanticBundle,
   expected: RequestResult[],
-  actual: RequestResult[],
+  actual: TargetRequestResult[],
 ): boolean {
   if (expected.length !== actual.length) return false;
   let sawExistsMismatch = false;
@@ -562,7 +575,7 @@ export function isOuterColumnInitPlanRegression(
 export function isBigintComparison(
   bundle: SemanticBundle,
   expected: RequestResult[],
-  actual: RequestResult[],
+  actual: TargetRequestResult[],
 ): boolean {
   // SQLite compares integer expressions below TEXT when a bigint binding is encoded as text.
   const rewrite = (

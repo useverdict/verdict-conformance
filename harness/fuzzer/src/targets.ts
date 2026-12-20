@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
+import type { TargetRequestResult, WorkerResponseFor } from "./coordinator.js";
 import { LeanSpecWorker, WorkerFailure } from "./coordinator.js";
 
 export const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -42,26 +43,34 @@ export function createTarget(target: SdkTarget): LeanSpecWorker {
 }
 
 /** Spawn one persistent Level 2 SDK worker (Go adapters, sqlgen inline, or TS mapped backend). */
-export function createLevel2Target(target: Level2SdkTarget): LeanSpecWorker {
+export function createLevel2Target(target: Level2SdkTarget): LeanSpecWorker<TargetRequestResult> {
   switch (target) {
     case "go-pgx":
-      return new LeanSpecWorker(goBinary, ["--stdio", "--adapter", "pgx"], target);
+      return new LeanSpecWorker<TargetRequestResult>(
+        goBinary,
+        ["--stdio", "--adapter", "pgx"],
+        target,
+      );
     case "go-stdsql":
-      return new LeanSpecWorker(goBinary, ["--stdio", "--adapter", "stdsql"], target);
+      return new LeanSpecWorker<TargetRequestResult>(
+        goBinary,
+        ["--stdio", "--adapter", "stdsql"],
+        target,
+      );
     case "go-sqlgen-inline":
-      return new LeanSpecWorker(
+      return new LeanSpecWorker<TargetRequestResult>(
         goBinary,
         ["--stdio", "--adapter", "pgx", "--sqlgen-inline"],
         target,
       );
     case "postgres-mapped":
-      return new LeanSpecWorker(
+      return new LeanSpecWorker<TargetRequestResult>(
         process.execPath,
         [tsCli, "--stdio", "--backend", "postgres-mapped"],
         target,
       );
     case "sqlite-mapped":
-      return new LeanSpecWorker(
+      return new LeanSpecWorker<TargetRequestResult>(
         process.execPath,
         [tsCli, "--stdio", "--backend", "sqlite-mapped"],
         target,
@@ -70,10 +79,10 @@ export function createLevel2Target(target: Level2SdkTarget): LeanSpecWorker {
 }
 
 /** Preserve worker error codes so capability and execution failures are distinguishable. */
-export async function evaluateTarget(
-  worker: LeanSpecWorker,
+export async function evaluateTarget<R extends TargetRequestResult>(
+  worker: LeanSpecWorker<R>,
   bundle: SemanticBundle,
-): Promise<WorkerResponse> {
+): Promise<WorkerResponseFor<R>> {
   try {
     return { id: bundle.seed, ok: true, requests: await worker.evaluate(bundle) };
   } catch (error) {

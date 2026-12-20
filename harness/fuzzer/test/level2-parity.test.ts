@@ -5,6 +5,8 @@ import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
 import { expect, test } from "vitest";
 import { generateBundle } from "../src/generator.js";
 import { assessLevel2Result, campaignLevel2Bundle, runLevel2Campaign } from "../src/level2.js";
+import { diffRequestResults } from "../src/coordinator.js";
+import type { TargetRequestResult } from "../src/coordinator.js";
 import { crossOperationMismatch } from "../src/level1.js";
 import {
   createNegativeWorker,
@@ -190,6 +192,49 @@ test("default Level 2 generation is unchanged by the SDK profile", () => {
       expect(table.columns.some((c) => c.sqlType.startsWith("timestamptz:"))).toBe(false);
     }
   }
+});
+
+test("operation-level unsupported preserves supported SQL comparisons and oracle totality", () => {
+  const bundle = campaignLevel2Bundle("inline-unsupported", "pg");
+  const expected = evaluateBundle(bundle);
+  const actual: TargetRequestResult[] = structuredClone(expected);
+  const index = bundle.requests[0]!.operations.findIndex((op) => op.kind === "sql.enumerate");
+  expect(index).toBeGreaterThanOrEqual(0);
+  actual[0]!.operations[index]!.result = {
+    kind: "unsupported",
+    reason: "mixed-storage-authorized-ids",
+  };
+  const response = { id: bundle.seed, ok: true as const, requests: actual };
+  expect(assessLevel2Result("go-sqlgen-inline", bundle, expected, response)).toBeNull();
+  expect(crossOperationMismatch(bundle, actual, true)).toBeNull();
+  expect(diffRequestResults("lean", expected, "oracle", actual)).not.toBeNull();
+  expect(diffRequestResults("lean", actual, "oracle", actual)).not.toBeNull();
+  expect(assessLevel2Result("postgres-mapped", bundle, expected, response)).toMatchObject({
+    known: false,
+  });
+  actual[0]!.operations[index]!.result = { kind: "unsupported", reason: "unexpected" };
+  expect(assessLevel2Result("go-sqlgen-inline", bundle, expected, response)).toMatchObject({
+    signature: "unexpected-unsupported-operation",
+    known: false,
+  });
+  actual[0]!.operations[index]!.result = {
+    kind: "unsupported",
+    reason: "mixed-storage-authorized-ids",
+  };
+  const exists = bundle.requests[0]!.operations.findIndex((op) => op.kind === "sql.exists");
+  actual[0]!.operations[exists]!.result = {
+    kind: "unsupported",
+    reason: "mixed-storage-authorized-ids",
+  };
+  expect(assessLevel2Result("go-sqlgen-inline", bundle, expected, response)).toMatchObject({
+    signature: "unexpected-unsupported-operation",
+    known: false,
+  });
+  actual[0]!.operations[exists]!.result = { kind: "boolean", value: true };
+  expect(assessLevel2Result("go-sqlgen-inline", bundle, expected, response)).toMatchObject({
+    known: false,
+  });
+  expect(crossOperationMismatch(bundle, actual, true)).not.toBeNull();
 });
 
 function syntheticResponse(ok: false, code: string, message: string): WorkerResponse {

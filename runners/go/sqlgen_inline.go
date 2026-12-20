@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"useverdict.dev/go/verdict"
 	"useverdict.dev/go/verdict/sqlgen"
 )
 
@@ -27,10 +28,7 @@ type InlineSQLOutcome struct {
 // executeInlineSQLOperation evaluates a sql.exists or sql.enumerate operation by expanding
 // a real PostgreSQL host query through sqlgen.InlineSQL and executing it on PostgreSQL 18.
 //
-// When the operation reaches a declared @context predicate (or hits the documented
-// bare-type mixed-storage boundary of verdict.authorized_ids), it verifies that sqlgen
-// returns a structured error without panicking and reports supported=false so the caller
-// can either fall back or surface UNSUPPORTED_CAPABILITY.
+// Documented static capability limits produce an unsupported operation result.
 func executeInlineSQLOperation(
 	ctx context.Context,
 	exec sqlExecutor,
@@ -38,14 +36,14 @@ func executeInlineSQLOperation(
 	bundle SemanticBundle,
 	req BundleRequest,
 	op BundleOperation,
-) (res OperationResult, supported bool, err error) {
+) (OperationResult, error) {
 	switch op.Kind {
 	case "sql.exists":
 		return executeInlineSQLExists(ctx, exec, gen, bundle, req, op)
 	case "sql.enumerate":
 		return executeInlineSQLEnumerate(ctx, exec, gen, bundle, req, op)
 	default:
-		return OperationResult{}, false, fmt.Errorf("sqlgen.InlineSQL does not apply to operation kind %q", op.Kind)
+		return OperationResult{}, fmt.Errorf("sqlgen.InlineSQL does not apply to operation kind %q", op.Kind)
 	}
 }
 
@@ -56,12 +54,12 @@ func executeInlineSQLExists(
 	bundle SemanticBundle,
 	req BundleRequest,
 	op BundleOperation,
-) (OperationResult, bool, error) {
+) (OperationResult, error) {
 	if op.Actor == nil {
-		return OperationResult{}, false, errors.New("sql.exists requires actor")
+		return OperationResult{}, errors.New("sql.exists requires actor")
 	}
 	if len(op.CandidateDomain) == 0 {
-		return valuesResult([]GroundValue{}), true, nil
+		return valuesResult([]GroundValue{}), nil
 	}
 
 	var typeOrder []string
@@ -76,16 +74,16 @@ func executeInlineSQLExists(
 
 	collected := make([]GroundValue, 0)
 	for _, ty := range typeOrder {
-		outcome, supported, err := runInlineSQLExistsForType(ctx, exec, gen, bundle, req, op, ty, groups[ty])
+		outcome, reason, err := runInlineSQLExistsForType(ctx, exec, gen, bundle, req, op, ty, groups[ty])
 		if err != nil {
-			return OperationResult{}, false, err
+			return OperationResult{}, err
 		}
-		if !supported {
-			return OperationResult{}, false, nil
+		if reason != "" {
+			return OperationResult{Kind: "unsupported", Reason: reason}, nil
 		}
 		collected = append(collected, outcome.Values...)
 	}
-	return valuesResult(UniqueSortedValues(collected)), true, nil
+	return valuesResult(UniqueSortedValues(collected)), nil
 }
 
 func runInlineSQLExistsForType(
@@ -97,15 +95,15 @@ func runInlineSQLExistsForType(
 	op BundleOperation,
 	candType string,
 	candidates []GroundValue,
-) (InlineSQLOutcome, bool, error) {
+) (InlineSQLOutcome, string, error) {
 	pgType, ddlType := candidateStorageForType(bundle, candType, candidates)
 	if err := populateOrderedCandidateTable(ctx, exec, "vconf_cand_inline_exists", ddlType, candidates); err != nil {
-		return InlineSQLOutcome{}, false, err
+		return InlineSQLOutcome{}, "", err
 	}
 
 	actorArg, globalArgs, allParams, err := buildInlineCallParams(bundle, *op.Actor, req.RuntimeBindings)
 	if err != nil {
-		return InlineSQLOutcome{}, false, err
+		return InlineSQLOutcome{}, "", err
 	}
 
 	resExpr := fmt.Sprintf("%s(c.id::%s)", vdTypeName(candType), inlineCastType(candType, pgType))
@@ -129,30 +127,30 @@ func runInlineSQLExistsForType(
 
 	expanded, err := gen.InlineSQL("fuzz_exists.sql", tmpl)
 	if err != nil {
-		if isExpectedInlineContextError(err, bundle) {
-			return InlineSQLOutcome{}, false, nil
+		if isExpectedInlineContextError(err) {
+			return InlineSQLOutcome{}, "context-relation", nil
 		}
 		if isUnknownInlinePolicyTypeError(err) {
-			return InlineSQLOutcome{ExpandedSQL: "", Rows: []InlineSQLRow{}, Values: []GroundValue{}}, true, nil
+			return InlineSQLOutcome{ExpandedSQL: "", Rows: []InlineSQLRow{}, Values: []GroundValue{}}, "", nil
 		}
-		return InlineSQLOutcome{}, false, fmt.Errorf("sqlgen.InlineSQL(fuzz_exists.sql) failed: %w\ntemplate:\n%s", err, tmpl)
+		return InlineSQLOutcome{}, "", fmt.Errorf("sqlgen.InlineSQL(fuzz_exists.sql) failed: %w\ntemplate:\n%s", err, tmpl)
 	}
 
 	boundSQL, boundArgs, err := compactPositionalParams(expanded, allParams)
 	if err != nil {
-		return InlineSQLOutcome{}, false, fmt.Errorf("compact sqlgen params: %w\nsql:\n%s", err, expanded)
+		return InlineSQLOutcome{}, "", fmt.Errorf("compact sqlgen params: %w\nsql:\n%s", err, expanded)
 	}
 
 	rows, err := queryOrderedTypedColumnValues(ctx, exec, candType, boundSQL, boundArgs...)
 	if err != nil {
-		return InlineSQLOutcome{}, false, fmt.Errorf("execute inline sql.exists (%s, correlated=%t): %w\nsql:\n%s", candType, op.Correlated, err, boundSQL)
+		return InlineSQLOutcome{}, "", fmt.Errorf("execute inline sql.exists (%s, correlated=%t): %w\nsql:\n%s", candType, op.Correlated, err, boundSQL)
 	}
 
 	prevSeq := -1
 	vals := make([]GroundValue, len(rows))
 	for i, row := range rows {
 		if row.Seq <= prevSeq {
-			return InlineSQLOutcome{}, false, fmt.Errorf("inline sql.exists returned non-ascending seq %d after %d", row.Seq, prevSeq)
+			return InlineSQLOutcome{}, "", fmt.Errorf("inline sql.exists returned non-ascending seq %d after %d", row.Seq, prevSeq)
 		}
 		prevSeq = row.Seq
 		vals[i] = row.Value
@@ -161,7 +159,7 @@ func runInlineSQLExistsForType(
 		ExpandedSQL: expanded,
 		Rows:        rows,
 		Values:      vals,
-	}, true, nil
+	}, "", nil
 }
 
 func executeInlineSQLEnumerate(
@@ -171,9 +169,9 @@ func executeInlineSQLEnumerate(
 	bundle SemanticBundle,
 	req BundleRequest,
 	op BundleOperation,
-) (OperationResult, bool, error) {
+) (OperationResult, error) {
 	if op.Actor == nil {
-		return OperationResult{}, false, errors.New("sql.enumerate requires actor")
+		return OperationResult{}, errors.New("sql.enumerate requires actor")
 	}
 
 	filteredDomain := make([]GroundValue, 0, len(op.CandidateDomain))
@@ -185,7 +183,7 @@ func executeInlineSQLEnumerate(
 
 	actorArg, globalArgs, allParams, err := buildInlineCallParams(bundle, *op.Actor, req.RuntimeBindings)
 	if err != nil {
-		return OperationResult{}, false, err
+		return OperationResult{}, err
 	}
 
 	var extra strings.Builder
@@ -205,21 +203,26 @@ func executeInlineSQLEnumerate(
 			actorArg, quoteSQLString(op.Action), vdTypeName(op.ResourceType), extra.String(),
 		)
 		probeExpanded, probeErr := gen.InlineSQL("fuzz_enum_probe.sql", probeTmpl)
-		if probeErr == nil {
-			if boundProbe, boundArgs, cErr := compactPositionalParams(probeExpanded, allParams); cErr == nil {
-				if colTy, tErr := exec.FirstColumnTypeName(ctx, boundProbe, boundArgs...); tErr == nil {
-					if colTy == "text" {
-						pgType, ddlType = "text", `text COLLATE "C"`
-					} else if colTy == "uuid" && pgType == "uuid" {
-						pgType, ddlType = "uuid", "uuid"
-					}
-				}
-			}
+		if probeErr != nil {
+			return inlineEnumerationError(probeErr, op.ResourceType, mapped, "fuzz_enum_probe.sql", probeTmpl)
+		}
+		boundProbe, boundArgs, err := compactPositionalParams(probeExpanded, allParams)
+		if err != nil {
+			return OperationResult{}, fmt.Errorf("compact sqlgen enum probe params: %w", err)
+		}
+		colTy, err := exec.FirstColumnTypeName(ctx, boundProbe, boundArgs...)
+		if err != nil {
+			return OperationResult{}, fmt.Errorf("execute sqlgen enum storage probe: %w", err)
+		}
+		if colTy == "text" {
+			pgType, ddlType = "text", `text COLLATE "C"`
+		} else if colTy == "uuid" && pgType == "uuid" {
+			pgType, ddlType = "uuid", "uuid"
 		}
 	}
 
 	if err := populateCandidateTable(ctx, exec, "vconf_cand_inline_enum", ddlType, filteredDomain); err != nil {
-		return OperationResult{}, false, err
+		return OperationResult{}, err
 	}
 
 	joinCond := `permitted."id" = c."id"`
@@ -247,30 +250,19 @@ func executeInlineSQLEnumerate(
 
 	expanded, err := gen.InlineSQL("fuzz_enum.sql", tmpl)
 	if err != nil {
-		if isExpectedInlineContextError(err, bundle) {
-			return OperationResult{}, false, nil
-		}
-		if strings.Contains(err.Error(), "has mixed PostgreSQL storage") {
-			// verdict.authorized_ids uses a bare unbound entity type which cannot carry an
-			// explicit ::pg_type cast in sqlgen template syntax when storage is mixed.
-			return OperationResult{}, false, nil
-		}
-		if isUnknownInlinePolicyTypeError(err) {
-			return valuesResult([]GroundValue{}), true, nil
-		}
-		return OperationResult{}, false, fmt.Errorf("sqlgen.InlineSQL(fuzz_enum.sql) failed: %w\ntemplate:\n%s", err, tmpl)
+		return inlineEnumerationError(err, op.ResourceType, mapped, "fuzz_enum.sql", tmpl)
 	}
 
 	boundSQL, boundArgs, err := compactPositionalParams(expanded, allParams)
 	if err != nil {
-		return OperationResult{}, false, fmt.Errorf("compact sqlgen enum params: %w\nsql:\n%s", err, expanded)
+		return OperationResult{}, fmt.Errorf("compact sqlgen enum params: %w\nsql:\n%s", err, expanded)
 	}
 
 	matched, err := queryTypedColumnValues(ctx, exec, op.ResourceType, boundSQL, boundArgs...)
 	if err != nil {
-		return OperationResult{}, false, fmt.Errorf("execute inline sql.enumerate (%s): %w\nsql:\n%s", op.ResourceType, err, boundSQL)
+		return OperationResult{}, fmt.Errorf("execute inline sql.enumerate (%s): %w\nsql:\n%s", op.ResourceType, err, boundSQL)
 	}
-	return valuesResult(UniqueSortedValues(matched)), true, nil
+	return valuesResult(UniqueSortedValues(matched)), nil
 }
 
 func buildInlineCallParams(
@@ -330,16 +322,24 @@ func quoteSQLString(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func isExpectedInlineContextError(err error, bundle SemanticBundle) bool {
-	if err == nil || !strings.Contains(err.Error(), "@context") {
-		return false
+// Classifies the documented static boundaries consistently for both enumeration templates.
+func inlineEnumerationError(err error, resourceType string, mapped []string, filename, template string) (OperationResult, error) {
+	if isExpectedInlineContextError(err) {
+		return OperationResult{Kind: "unsupported", Reason: "context-relation"}, nil
 	}
-	for _, pred := range bundle.Declarations.Predicates {
-		if pred.AcceptContext {
-			return true
-		}
+	// The bare resource type cannot carry an explicit cast when its storage is mixed.
+	if len(mapped) > 1 && strings.Contains(err.Error(), fmt.Sprintf("resource: policy type %s has mixed PostgreSQL storage (", vdTypeName(resourceType))) && strings.HasSuffix(err.Error(), "); specify an explicit ::<pg_type> cast") {
+		return OperationResult{Kind: "unsupported", Reason: "mixed-storage-authorized-ids"}, nil
 	}
-	return strings.Contains(bundle.RenderedPolicyVd, "@context")
+	if isUnknownInlinePolicyTypeError(err) {
+		return valuesResult([]GroundValue{}), nil
+	}
+	return OperationResult{}, fmt.Errorf("sqlgen.InlineSQL(%s) failed: %w\ntemplate:\n%s", filename, err, template)
+}
+
+func isExpectedInlineContextError(err error) bool {
+	var diagnostic *verdict.EngineError
+	return errors.As(err, &diagnostic) && diagnostic.Code == "unsupported-context"
 }
 
 func isUnknownInlinePolicyTypeError(err error) bool {
