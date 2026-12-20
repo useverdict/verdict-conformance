@@ -1,9 +1,22 @@
-export { Prng } from "./prng.js";
-export { renderPolicyVd } from "./render-vd.js";
-export { generateBundle } from "./generator.js";
-export type { GeneratorOptions } from "./generator.js";
-export { countDataItems, countRules, shrinkBundle } from "./shrinker.js";
-export type { ShrinkOptions, ShrinkResult, ShrinkStats } from "./shrinker.js";
+export {
+  Prng,
+  renderPolicyVd,
+  generateBundle,
+  countDataItems,
+  countRules,
+  shrinkBundle,
+} from "@useverdict/conformance";
+export type {
+  TargetOperationResult,
+  TargetRequestResult,
+  WorkerResponseFor,
+  TargetWorkerResponse,
+  Score,
+  GeneratorOptions,
+  ShrinkOptions,
+  ShrinkResult,
+  ShrinkStats,
+} from "@useverdict/conformance";
 export {
   diffRequestResults,
   LeanSpecPool,
@@ -29,7 +42,7 @@ export {
 export type {
   NegativeCampaignSummary,
   NegativeCase,
-  NegativeOptions,
+  HarnessNegativeOptions as NegativeOptions,
   NegativeWatchdogError,
   NegativeWorkerResponse,
 } from "./negative.js";

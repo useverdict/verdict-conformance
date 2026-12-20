@@ -143,7 +143,7 @@ jobs:
             try { pkg = JSON.parse(await readFile(join(pkgDir, 'package.json'), 'utf8')); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
             if (pkg.private) continue;
             const output = execFileSync('pnpm', ['pack', '--pack-destination', dir], { cwd: pkgDir, encoding: 'utf8' }).trim().split('\n').at(-1);
-            if (pkg.name !== '@useverdict/oracle') overrides.push(`  ${JSON.stringify(pkg.name)}: ${JSON.stringify('file:' + resolve(dir, output))}`);
+            if (!['@useverdict/oracle', '@useverdict/conformance'].includes(pkg.name)) overrides.push(`  ${JSON.stringify(pkg.name)}: ${JSON.stringify('file:' + resolve(dir, output))}`);
           }
           await appendFile('conformance/pnpm-workspace.yaml', `\noverrides:\n${overrides.join('\n')}\n`);
           JS

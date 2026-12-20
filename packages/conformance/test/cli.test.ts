@@ -1,0 +1,138 @@
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { expect, test } from "vitest";
+
+const cli = resolve(import.meta.dirname, "../dist/cli.js");
+
+test("portable CLI advertises all four campaigns", () => {
+  const help = execFileSync(process.execPath, [cli, "--help"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: "" },
+  });
+  for (const command of ["level1", "level2", "negative", "reproducers"])
+    expect(help).toContain(command);
+});
+
+test("portable campaigns compare multiple workers and replay the packaged fixtures", () => {
+  const oracle = resolve(import.meta.dirname, "../../oracle/dist/cli.js");
+  const worker = `${process.execPath} ${oracle} --stdio`;
+  const negative = `${process.execPath} -e 'require("node:readline").createInterface({input:process.stdin}).on("line", line => console.log(JSON.stringify({id:JSON.parse(line).id,ok:true,rejected:true})))'`;
+  const run = (...args: string[]) =>
+    JSON.parse(
+      execFileSync(process.execPath, [cli, ...args], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: "" },
+      }),
+    );
+  for (const level of ["level1", "level2"]) {
+    const summary = run(
+      level,
+      "--worker",
+      "one=" + worker,
+      "--worker",
+      "two=" + worker,
+      "--seeds",
+      "3",
+      "--json",
+    );
+    expect(summary.completed).toBe(3);
+    expect(summary.scores.one.passed).toBe(3);
+    expect(summary.scores.two.passed).toBe(3);
+  }
+  const result = run(
+    "negative",
+    "--worker",
+    "one=" + negative,
+    "--worker",
+    "two=" + negative,
+    "--seeds",
+    "3",
+    "--json",
+  );
+  expect(result.scores.one.passed).toBe(3);
+  expect(result.scores.two.passed).toBe(3);
+  expect(
+    run("reproducers", "--suite", "go", "--worker", worker, "--negative-worker", negative)
+      .completed,
+  ).toBe(2);
+  expect(run("reproducers", "--suite", "ts", "--worker", worker).completed).toBe(1);
+}, 30000);
+
+test("repeatable AOT commands evaluate both compilation modes", () => {
+  const oracle = resolve(import.meta.dirname, "../../oracle/dist/index.js");
+  const script = `import { evaluateBundle } from ${JSON.stringify(oracle)}; let input = ""; for await (const chunk of process.stdin) input += chunk; const responses = input.trim().split("\\n").map(line => { const {id, bundle} = JSON.parse(line); return {id, ok:true, requests:evaluateBundle(bundle)}; }); console.log(JSON.stringify(["specialized","shared"].map(mode => ({mode,responses}))));`;
+  const aot = `${process.execPath} --input-type=module -e '${script}'`;
+  const worker = `${process.execPath} ${resolve(import.meta.dirname, "../../oracle/dist/cli.js")} --stdio`;
+  const summary = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        cli,
+        "level1",
+        "--worker",
+        worker,
+        "--aot-worker",
+        "a=" + aot,
+        "--aot-worker",
+        "b=" + aot,
+        "--seeds",
+        "1",
+        "--aot-seeds",
+        "2",
+        "--json",
+      ],
+      { encoding: "utf8", env: { ...process.env, PATH: "" } },
+    ),
+  );
+  for (const name of ["a-specialized", "a-shared", "b-specialized", "b-shared"])
+    expect(summary.scores[name].passed).toBe(2);
+}, 30000);
+
+test("rejects missing reproducer workers and incompatible mapped dialects", async () => {
+  const { runReproducers } = await import("../src/reproducers.js");
+  const { runLevel2Campaign } = await import("../src/campaign.js");
+  await expect(runReproducers({ suite: "ts", workers: [] })).rejects.toThrow();
+  await expect(
+    runReproducers({ suite: "go", workers: [{ name: "x", executable: "unused", args: [] }] }),
+  ).rejects.toThrow();
+  expect(() =>
+    runLevel2Campaign({
+      workers: [{ name: "postgres-mapped", executable: "unused", args: [] }],
+      dialect: "sqlite",
+    }),
+  ).toThrow();
+  expect(() =>
+    runLevel2Campaign({ workers: [{ name: "sqlite-mapped", executable: "unused", args: [] }] }),
+  ).toThrow();
+});
+
+test("accepts unnamed and named environment-prefixed worker commands", () => {
+  const oracle = resolve(import.meta.dirname, "../../oracle/dist/cli.js");
+  for (const prefix of ["FOO=bar ", "go=FOO=bar "]) {
+    const output = execFileSync(
+      process.execPath,
+      [
+        cli,
+        "level1",
+        "--worker",
+        `${prefix}${process.execPath} ${oracle} --stdio`,
+        "--seeds",
+        "1",
+        "--json",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(output).fatal).toBe(false);
+  }
+});
+
+test("marks a worker that skips every seed fatal", async () => {
+  const { runLevel2Campaign } = await import("../src/campaign.js");
+  const script = `require('node:readline').createInterface({input:process.stdin}).on('line', line => console.log(JSON.stringify({id:JSON.parse(line).id,ok:false,error:{code:'UNSUPPORTED_BUNDLE',message:'skip'}})))`;
+  const result = await runLevel2Campaign({
+    workers: [{ name: "postgres-mapped", executable: process.execPath, args: ["-e", script] }],
+    seeds: 1,
+  });
+  expect(result.fatal).toBe(true);
+  expect(result.scores["postgres-mapped"]?.signatures["all-seeds-skipped"]).toBe(1);
+});

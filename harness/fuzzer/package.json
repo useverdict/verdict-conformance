@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@useverdict/conformance": "workspace:*",
     "@useverdict/oracle": "workspace:*",
     "verdict-conformance-souffle": "workspace:*"
   },

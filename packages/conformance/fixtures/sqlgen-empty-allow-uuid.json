@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "seed": "level2-pg-4902",
+  "level": "physical-sql",
+  "capabilities": ["core-deductive", "core-mapped-pg", "correlated", "int64-full"],
+  "declarations": {
+    "entities": ["User", "Document", "Folder"],
+    "predicates": [
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      }
+    ],
+    "globals": [],
+    "tables": [
+      {
+        "predicate": "direct",
+        "tableName": "tbl_direct_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "User"
+          },
+          {
+            "column": "c1",
+            "termType": "Document"
+          }
+        ]
+      }
+    ]
+  },
+  "rules": {
+    "helpers": [],
+    "allows": [],
+    "denies": []
+  },
+  "renderedPolicyVd": "@database(\"postgres\")\n\n@table(\"tbl_direct_0\", c0: \"varchar\", c1: \"uuid\") declare direct(User, Document);\n@context declare direct(User, Document);\n",
+  "groundFacts": [],
+  "physicalTables": [
+    {
+      "tableName": "tbl_direct_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "sqlen_5",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000001"
+          },
+          "action": "write",
+          "resourceType": "Document",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "33333333-3333-4333-8333-333333333333"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const oracleDir = join(root, "packages", "oracle");
-const current = JSON.parse(readFileSync(join(oracleDir, "package.json"), "utf8"));
+const conformanceDir = join(root, "packages", "conformance");
 const temp = mkdtempSync(join(tmpdir(), "verdict-oracle-consumer-"));
 const run = (cmd, args, cwd = temp) => execFileSync(cmd, args, { cwd, stdio: "inherit" });
 
@@ -26,6 +26,22 @@ try {
     throw new Error("Packed package/package.json must not contain workspace: specifiers");
   }
 
+  run("pnpm", ["pack", "--pack-destination", temp], conformanceDir);
+  const conformance = join(
+    temp,
+    readdirSync(temp).find(
+      (file) => file.startsWith("useverdict-conformance-") && file.endsWith(".tgz"),
+    ),
+  );
+  const manifest = JSON.parse(
+    execFileSync("tar", ["-xOf", conformance, "package/package.json"], { encoding: "utf8" }),
+  );
+  if (manifest.dependencies["@useverdict/oracle"] !== JSON.parse(packedManifest).version)
+    throw new Error("Unexpected packed oracle version");
+  writeFileSync(
+    join(temp, "pnpm-workspace.yaml"),
+    "overrides:\n  '@useverdict/oracle': " + JSON.stringify("file:" + tarball) + "\n",
+  );
   writeFileSync(
     join(temp, "package.json"),
     JSON.stringify({
@@ -33,6 +49,7 @@ try {
       type: "module",
       dependencies: {
         "@useverdict/oracle": "file:" + tarball,
+        "@useverdict/conformance": "file:" + conformance,
       },
     }),
   );
@@ -43,6 +60,8 @@ try {
   writeFileSync(
     consumerFile,
     [
+      'import { generateBundle } from "@useverdict/conformance";',
+      "void generateBundle;",
       'import * as oracle from "@useverdict/oracle";',
       "",
       "const evaluate = oracle.evaluateBundle;",
@@ -168,7 +187,25 @@ try {
   );
   run(process.execPath, ["smoke.mjs"]);
 
-  console.log("Verified packed consumer: " + current.name);
+  const cli = join(temp, "node_modules", ".bin", "verdict-conformance");
+  const oracle = join(temp, "node_modules", ".bin", "verdict-oracle");
+  run(cli, ["--help"]);
+  const negative = join(temp, "negative.mjs");
+  writeFileSync(
+    negative,
+    'import { createInterface } from "node:readline"; createInterface({ input: process.stdin }).on("line", line => { const request = JSON.parse(line); if (request.id !== "untyped-table-arg-panic") throw new Error("Unexpected fixture"); console.log(JSON.stringify({ id: request.id, ok: true, rejected: true })); });\n',
+  );
+  run(cli, [
+    "reproducers",
+    "--suite",
+    "go",
+    "--worker",
+    oracle + " --stdio",
+    "--negative-worker",
+    process.execPath + " " + negative,
+  ]);
+  run(cli, ["reproducers", "--suite", "ts", "--worker", oracle + " --stdio"]);
+  console.log("Verified packed consumers: oracle and conformance");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }
