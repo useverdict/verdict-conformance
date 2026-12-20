@@ -251,7 +251,7 @@ export async function runTriadCampaign(
         if (batchIdx >= batches.length) return;
         const batchTasks = batches[batchIdx]!;
         const bundles = batchTasks.map((task) =>
-          generateBundle({ seed: task.seed, level: task.level }),
+          generateBundle({ seed: task.seed, level: task.level, allowDerivedNegation: true }),
         );
 
         const [tsResults, souffleResults, leanResults] = await Promise.all([

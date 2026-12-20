@@ -6,59 +6,34 @@ This repository verifies that Verdict's production SQL compilers (`useverdict.de
 
 ## Verification architecture
 
-Verdict combines a machine-checked Lean 4 executable specification with differential fuzzing, checking its SQL compilers against independent reference oracles. [AWS Cedar](https://www.cedarpolicy.com/) uses a similar approach, proving core semantic properties in Lean 4 and verifying implementation conformance through randomized fuzzing. Verdict extends this model to compiled SQL executed on real databases and adds a third-party Datalog engine to the oracle suite.
+Verdict combines a machine-checked Lean 4 executable specification with differential fuzzing, checking its SQL compilers against the executable specification. [AWS Cedar](https://www.cedarpolicy.com/) uses a similar approach, proving core semantic properties in Lean 4 and verifying implementation conformance through randomized fuzzing. Verdict extends this model to compiled SQL executed on real databases and adds a third-party Datalog engine to the oracle suite.
 
 ```text
-                +-------------------------------------+
-                |    Typed Policy & Table Generator   |
-                +------------------+------------------+
-                                   |
-              +--------------------+--------------------+
-              |                    |                    |
-              v                    v                    v
-    +-------------------+ +-----------------+ +--------------------+
-    |  Lean 4 Spec      | |  64-bit Souffle | | @useverdict/oracle |
-    |  (proved binary)  | |  (C++ Datalog)  | | (compact naive TS) |
-    +---------+---------+ +--------+--------+ +---------+----------+
-              |                    |                    |
-              +--------------------+--------------------+
-                                   |
-                                   v
-             +-------------------------------------------+
-             |  100% oracle agreement required before    |
-             |  judging any production SQL compiler      |
-             +---------------------+---------------------+
-                                   |
-                  +----------------+----------------+
-                  |                                 |
-                  v                                 v
-       +---------------------+           +---------------------+
-       | Go Compiler         |           | TypeScript Compiler |
-       | pgx, database/sql,  |           | @useverdict/postgres|
-       | verdict-gen AOT,    |           | @useverdict/sqlite  |
-       | sqlgen.InlineSQL    |           |                     |
-       +----------+----------+           +----------+----------+
-                  |                                 |
-                  +----------------+----------------+
-                                   |
-                                   v
-             +-------------------------------------------+
-             |     Real PostgreSQL & SQLite Execution    |
-             |   Cross-operation parity & hot-cache test |
-             +---------------------+---------------------+
-                                   | (on discrepancy)
-                                   v
-             +-------------------------------------------+
-             |   Delta-Debugging Shrinker -> Lean 4      |
-             |   Re-verification -> reproducers/         |
-             +-------------------------------------------+
+                    Typed policy and table generator
+                                  |
+                 +----------------+----------------+
+                 |                                 |
+          Oracle Triad campaign           Production campaigns
+                 |                                 |
+       Lean == Soufflé == TS oracle       Lean expected results
+                 |                                 |
+       Fail on any disagreement           Compare Go and TypeScript
+                                          on PostgreSQL and SQLite
+                                                   |
+                                          Cross-operation parity
+                                          Sequential cache checks
+                 |                                 |
+                 +----------------+----------------+
+                                  |
+                       Minimize discrepancies
+                         and save reproducers/
 ```
 
 For wire contracts, capability gating, intra-engine parity checks, and persistent worker architecture, see [Conformance architecture](docs/architecture.md).
 
 ## Independent reference oracles
 
-Verifying a SQL compiler requires an independent reference implementation, or oracle, that computes the expected authorization and query answers for any policy and dataset. Comparing a production compiler against a single reference written by the same team risks repeating the same blind spots in both. Verdict instead cross-checks three reference oracles with distinct architectures and lineages, requiring 100% agreement among them before using their results to judge any production compiler:
+Verifying a SQL compiler requires an independent reference implementation, or oracle, that computes the expected authorization and query answers for any policy and dataset. Comparing a production compiler against a single reference written by the same team risks repeating the same blind spots in both. Verdict cross-checks three reference oracles with distinct architectures and lineages in a dedicated Triad campaign. Any disagreement fails verification. Production campaigns use Lean directly as their reference.
 
 - **Lean 4 (`lean/verdict-spec`):** Formalizes Verdict's core deductive semantics (`VerdictSpec/Core.lean`) and nullable physical table projection (`VerdictSpec/Mapping.lean`), with machine-checked proofs in `VerdictSpec/Proofs.lean` compiling with zero `sorry`, zero `admit`, and zero custom axioms. Lean compiles this proved specification directly into an executable oracle (`verdict-spec --stdio`).
 - **64-bit Soufflé (`runners/souffle`):** A mature, independently built C++ Datalog engine with a distinct internal execution architecture, hardened outside Verdict by another community. Because Verdict's core language rests on finite stratified Datalog, Soufflé evaluates the same policies and datasets directly as an external cross-check.
@@ -66,7 +41,7 @@ Verifying a SQL compiler requires an independent reference implementation, or or
 
 ## Proven vs. empirically tested
 
-Lean 4 proofs cover the core language semantics and table-to-fact projection for all valid inputs, but they don't verify the Go and TypeScript SQL compilers or database engine internals. Instead, each compiler's generated SQL runs on real databases and is checked against the reference oracles through empirical differential fuzzing.
+Lean 4 proofs cover the core language semantics and table-to-fact projection for all valid inputs, but they don't verify the Go and TypeScript SQL compilers or database engine internals. Instead, each compiler's generated SQL runs on real databases and is checked against Lean through empirical differential fuzzing.
 
 | Guarantee                                  | Verification method            | Scope and artifact                                                                                                                                                                                                 |
 | :----------------------------------------- | :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -81,7 +56,11 @@ See [`lean/verdict-spec/README.md`](lean/verdict-spec/README.md) for the full th
 
 ## Fuzzing campaigns
 
-The harness in `harness/fuzzer/` generates typed policy, schema, and request workloads spanning pure deductive logic, physical SQL execution, and malformed-input safety. When any target disagrees with the reference oracles or crashes, an automatic delta-debugging shrinker minimizes the policy, rules, and table rows and re-verifies the reduced fixture against Lean 4 before saving a reproducer.
+The harness in `harness/fuzzer/` generates typed policy, schema, and request workloads spanning pure deductive logic, physical SQL execution, and malformed-input safety. When a target produces a discrepancy, an automatic delta-debugging shrinker minimizes the policy, rules, and table rows and re-verifies the reduced fixture against Lean 4 before saving a reproducer.
+
+### Oracle differential fuzzing (`fuzz:triad`)
+
+The Triad campaign compares Lean, Soufflé, and the TypeScript oracle across deductive and physical workloads. It exercises mutual recursion, logical `timestamptz`, nullary predicates, and derived negation. These generated features are reserved for the Triad campaign while the SDK campaigns exercise the common released language surface.
 
 ### Pure deductive logic (`fuzz:level1`)
 
@@ -140,7 +119,7 @@ pnpm fuzz:triad --seeds 200
 # Build the Go conformance worker
 (cd runners/go && CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .)
 
-# Level 1: pure deductive logic across reference oracles, Go, and TypeScript
+# Level 1: pure deductive logic: Go and TypeScript against Lean
 pnpm fuzz:level1 --seeds 20 --aot-seeds 2
 
 # Level 2: physical PostgreSQL and SQLite schemas, NULLs, duplicates, AOT, and SQL inlining

@@ -1,6 +1,6 @@
 # Conformance architecture
 
-This document describes how Verdict's conformance harness generates typed workloads, compares production SQL compilers against independent reference oracles, gates optional SDK capabilities, manages persistent workers, and shrinks failing cases. For the high-level verification model and proven-vs-tested boundary, see the [root README](../README.md) and [`lean/verdict-spec/README.md`](../lean/verdict-spec/README.md).
+This document describes how Verdict's conformance harness generates typed workloads, compares production SQL compilers against Lean, gates optional SDK capabilities, manages persistent workers, and shrinks failing cases. For the high-level verification model and proven-vs-tested boundary, see the [root README](../README.md) and [`lean/verdict-spec/README.md`](../lean/verdict-spec/README.md).
 
 ## `SemanticBundle` representation
 
@@ -18,20 +18,24 @@ Each `SemanticBundle` defines:
 
 ## Fuzzing campaigns
 
+### Oracle Triad (`pnpm fuzz:triad`)
+
+Compares Lean, Soufflé, and the dependency-free TypeScript oracle on generated deductive and physical workloads. Any disagreement fails verification. The Triad generator includes mutual recursion, logical `timestamptz`, nullary predicates, and derived negation; SDK campaigns restrict generation to the common supported language surface. Level 2 additionally exercises physical PostgreSQL `timestamptz:s` and `timestamptz:ms` columns mapped to logical integers.
+
 ### Level 1: Pure deductive logic (`pnpm fuzz:level1`)
 
 The Level 1 campaign isolates the core logic compiler without nullable physical-table noise:
 
 - Generates cycles, multi-hop joins, recursion, `fact_only` negation, `deny` overrides, and scalar comparisons.
-- Evaluates each bundle on Lean 4, `@useverdict/oracle`, and 64-bit Soufflé first, aborting immediately if the reference oracles disagree.
-- Runs the same bundle on Go (canonical 1:1 `NOT NULL` PostgreSQL tables across Dynamic and batched `verdict-gen` AOT) and TypeScript (`@useverdict/sqlite` split fact store and 1:1 PostgreSQL), checking every result against the reference oracles.
+- Evaluates each bundle on the executable Lean 4 specification to obtain expected results.
+- Runs the same bundle on Go (canonical 1:1 `NOT NULL` PostgreSQL tables across Dynamic and batched `verdict-gen` AOT) and TypeScript (`@useverdict/sqlite` split fact store and 1:1 PostgreSQL), checking every result against Lean.
 
 ### Level 2: Physical SQL and host execution (`pnpm fuzz:level2`)
 
 The Level 2 campaign exercises the boundary between Verdict's deductive logic and three-valued physical SQL:
 
 - Builds multi-`@table` unions, `@table` + `@context` unions, `@where(...)` filters (`== null`, `!= null`, comparisons, `and`/`or`), `NULL` cells in nullable columns, duplicate physical rows, mixed `uuid`/`text`/`varchar` storage for the same entity type, `timestamptz` columns, and signed 64-bit integer extremes.
-- Executes each generated schema through Go (`pgx`, `database/sql`, `verdict-gen` `specialized` and `shared` AOT modes, and `sqlgen.InlineSQL`) and TypeScript (`@useverdict/postgres` mapped and `@useverdict/sqlite` mapped), comparing the database results against the reference oracles.
+- Executes each generated schema through Go (`pgx`, `database/sql`, `verdict-gen` `specialized` and `shared` AOT modes, and `sqlgen.InlineSQL`) and TypeScript (`@useverdict/postgres` mapped and `@useverdict/sqlite` mapped), comparing the database results against Lean.
 
 ### Negative fuzzing (`pnpm fuzz:negative`)
 
@@ -39,7 +43,7 @@ The negative campaign sends malformed `.vd` policies and invalid host-SQL templa
 
 ## Intra-engine consistency checks
 
-On every Level 1 and Level 2 bundle, each SQL target must match the reference oracles and stay internally consistent across every public evaluation mode:
+On every Level 1 and Level 2 bundle, each SQL target must match Lean and stay internally consistent across every public evaluation mode:
 
 - **Cross-operation parity:** Over the candidate domain in each request, `authorize`, `enumerate`, `filter` (preserving input order and duplicate multiplicity), `sql.exists` / `is_authorized`, and `sql.enumerate` / `authorized_ids` must identify the exact same set of authorized resources.
 - **Hot-cache rebinding:** Reusing one compiled client across all `requests[]` in a bundle verifies that parameter slots never leak values between calls or conflate identical raw strings across different entity types.
@@ -68,7 +72,7 @@ Rather than restricting the generator to the lowest common denominator, each tar
 
 To run thousands of randomized database schemas with minimal per-seed process startup and zero schema lock contention, `harness/fuzzer/` manages persistent worker pools over line-delimited JSON (`NDJSON`) on stdin/stdout.
 
-Each worker slot owns a persistent `verdict-spec --stdio` process, an in-process `@useverdict/oracle` evaluator, a persistent Go worker pinned to its own scratch PostgreSQL schema, a persistent TypeScript worker pinned to its own scratch schema and in-memory SQLite instance, and batched Soufflé invocations. For Go AOT coverage, `verdict-gen` compilation is amortized by compiling batches of generated policies together rather than paying `go build` startup on each seed.
+Each production campaign worker slot owns a persistent `verdict-spec --stdio` process and the selected SDK workers. Go and TypeScript workers use dedicated scratch PostgreSQL schemas and TypeScript also uses in-memory SQLite. Triad worker slots evaluate the TypeScript oracle in-process, use a pool of Lean processes, and batch Soufflé invocations. For Go AOT coverage, `verdict-gen` compilation is amortized by compiling batches of generated policies together rather than paying `go build` startup on each seed.
 
 ## Automatic delta-debugging shrinker
 
