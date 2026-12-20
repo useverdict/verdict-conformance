@@ -82,3 +82,14 @@ On any discrepancy or unexpected error, `harness/fuzzer/src/shrinker.ts` reduces
 2. Prune unused rules and declarations while preserving the failure.
 3. Binary-search physical table rows and `@context` facts to remove irrelevant data.
 4. Re-verify the minimized fixture against Lean 4 (`verdict-spec --stdio`) before saving the reproducer.
+
+### SQL inlining operation support
+
+The Go inline worker executes `sql.exists` and `sql.enumerate` through `sqlgen.InlineSQL`. When the compiler reports a documented static capability limit, the worker returns `{ "kind": "unsupported", "reason": "..." }` for that operation and continues the request.
+
+| Reason                         | Capability limit                                                                                                       |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `context-relation`             | A reachable `@context` relation requires request facts that static SQL generation cannot supply.                       |
+| `mixed-storage-authorized-ids` | `verdict.authorized_ids` requires a bare resource type whose reachable mappings have a single PostgreSQL storage type. |
+
+The reference oracles always produce semantic results. The campaign verifies every supported operation, including cross-operation parity, and fails on any unexpected diagnostic or discrepancy. The Level 2 scorecard reports fully verified bundles, partially verified bundles, verified inline operations, and unsupported operation counts grouped by reason. Bundle-level capability skips remain separate.

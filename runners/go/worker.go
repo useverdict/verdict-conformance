@@ -285,6 +285,7 @@ type SemanticBundle struct {
 
 type OperationResult struct {
 	Kind   string          `json:"kind"`
+	Reason string          `json:"reason,omitempty"`
 	Value  *bool           `json:"value,omitempty"`
 	Values []GroundValue   `json:"values,omitempty"`
 	Tuples [][]GroundValue `json:"tuples,omitempty"`
@@ -293,6 +294,14 @@ type OperationResult struct {
 // MarshalJSON ensures empty slices encode as [] rather than omitted or null.
 func (r OperationResult) MarshalJSON() ([]byte, error) {
 	switch r.Kind {
+	case "unsupported":
+		if r.Reason == "" {
+			return nil, errors.New("unsupported operation requires a reason")
+		}
+		return json.Marshal(struct {
+			Kind   string `json:"kind"`
+			Reason string `json:"reason"`
+		}{Kind: r.Kind, Reason: r.Reason})
 	case "boolean":
 		v := false
 		if r.Value != nil {
@@ -962,7 +971,13 @@ func (w *Worker) executeRequest(
 
 	outputs := make([]OperationOutput, 0, len(req.Operations))
 	for _, op := range req.Operations {
-		res, err := w.executeOperation(ctx, client, inlineGen, bundle, req, op, callOpts, runtimeBindings, contextFacts)
+		var res OperationResult
+		var err error
+		if inlineGen != nil && (op.Kind == "sql.exists" || op.Kind == "sql.enumerate") {
+			res, err = executeInlineSQLOperation(ctx, w.exec, inlineGen, bundle, req, op)
+		} else {
+			res, err = w.executeOperation(ctx, client, bundle, op, callOpts, runtimeBindings, contextFacts)
+		}
 		if err != nil {
 			return RequestResult{}, fmt.Errorf("op %s (%s): %w", op.ID, op.Kind, err)
 		}
@@ -974,9 +989,7 @@ func (w *Worker) executeRequest(
 func (w *Worker) executeOperation(
 	ctx context.Context,
 	client *verdict.AuthorizationClient,
-	inlineGen *sqlgen.Generator,
 	bundle SemanticBundle,
-	req BundleRequest,
 	op BundleOperation,
 	callOpts []verdict.CallOption,
 	runtimeBindings map[string]verdict.GroundTerm,
@@ -1066,27 +1079,9 @@ func (w *Worker) executeOperation(
 		return valuesResult(vals), nil
 
 	case "sql.exists":
-		if inlineGen != nil {
-			res, supported, err := executeInlineSQLOperation(ctx, w.exec, inlineGen, bundle, req, op)
-			if err != nil {
-				return OperationResult{}, err
-			}
-			if supported {
-				return res, nil
-			}
-		}
 		return w.executeSQLExists(ctx, client, bundle, op, runtimeBindings, contextFacts)
 
 	case "sql.enumerate":
-		if inlineGen != nil {
-			res, supported, err := executeInlineSQLOperation(ctx, w.exec, inlineGen, bundle, req, op)
-			if err != nil {
-				return OperationResult{}, err
-			}
-			if supported {
-				return res, nil
-			}
-		}
 		return w.executeSQLEnumerate(ctx, client, bundle, op, runtimeBindings, contextFacts)
 
 	case "query":

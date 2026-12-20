@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
-import type { RequestResult, SemanticBundle, WorkerResponse } from "@useverdict/oracle";
+import type { RequestResult, SemanticBundle } from "@useverdict/oracle";
+import type { TargetRequestResult, TargetWorkerResponse } from "./coordinator.js";
 import { diffRequestResults, LeanSpecWorker, resolveLeanSpecBinary } from "./coordinator.js";
 import { generateBundle } from "./generator.js";
 import {
@@ -38,6 +39,10 @@ type Score = {
   passed: number;
   failed: number;
   skipped: number;
+  partial: number;
+  verifiedInlineOperations: number;
+  unsupportedOperations: number;
+  unsupportedReasons: Record<string, number>;
   elapsedMs: number;
   signatures: Record<string, number>;
   skipReasons: Record<string, number>;
@@ -137,11 +142,34 @@ export function assessLevel2Result(
   engine: NonTriadEngine,
   bundle: SemanticBundle,
   expected: RequestResult[],
-  response: WorkerResponse,
+  response: TargetWorkerResponse,
 ): Level2Failure | null {
   if (!response.ok) return classifyLevel2Error(engine, bundle, response.error);
-  const detail = diffRequestResults("lean", expected, engine, response.requests);
-  const intra = crossOperationMismatch(bundle, response.requests);
+  const allowUnsupported = engine === "go-sqlgen-inline";
+  const detail = diffRequestResults("lean", expected, engine, response.requests, allowUnsupported);
+  const intra = crossOperationMismatch(bundle, response.requests, allowUnsupported);
+  if (allowUnsupported) {
+    for (const [r, request] of response.requests.entries()) {
+      for (const [o, output] of request.operations.entries()) {
+        if (output.result.kind !== "unsupported") continue;
+        const op = bundle.requests[r]?.operations[o];
+        const reason = output.result.reason;
+        if (
+          !(
+            reason === "context-relation" &&
+            (op?.kind === "sql.exists" || op?.kind === "sql.enumerate")
+          ) &&
+          !(reason === "mixed-storage-authorized-ids" && op?.kind === "sql.enumerate")
+        ) {
+          return {
+            signature: "unexpected-unsupported-operation",
+            detail: `${request.id}/${output.id}: ${reason}`,
+            known: false,
+          };
+        }
+      }
+    }
+  }
   if (!detail && !intra) return null;
   if (
     engine === "postgres-mapped" &&
@@ -286,7 +314,18 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
   const scores = Object.fromEntries(
     ENGINES.map((engine) => [
       engine,
-      { passed: 0, failed: 0, skipped: 0, elapsedMs: 0, signatures: {}, skipReasons: {} },
+      {
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        partial: 0,
+        verifiedInlineOperations: 0,
+        unsupportedOperations: 0,
+        unsupportedReasons: {},
+        elapsedMs: 0,
+        signatures: {},
+        skipReasons: {},
+      },
     ]),
   ) as Record<Level2Engine, Score>;
   const tasks: Level2Task[] = [
@@ -324,9 +363,9 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
     engine: NonTriadEngine,
     bundle: SemanticBundle,
     expected: RequestResult[],
-    response: WorkerResponse,
+    response: TargetWorkerResponse,
     lean: LeanSpecWorker,
-    evaluate: (bundle: SemanticBundle) => Promise<WorkerResponse>,
+    evaluate: (bundle: SemanticBundle) => Promise<TargetWorkerResponse>,
   ) {
     if (!response.ok) {
       const { code, message } = response.error;
@@ -347,7 +386,24 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
     }
     const failure = assessLevel2Result(engine, bundle, expected, response);
     if (!failure) {
-      scores[engine].passed++;
+      const score = scores[engine];
+      let unsupported = 0;
+      if (engine === "go-sqlgen-inline" && response.ok) {
+        for (const [r, request] of response.requests.entries()) {
+          for (const [o, output] of request.operations.entries()) {
+            if (output.result.kind === "unsupported") {
+              unsupported++;
+              const reason = output.result.reason;
+              score.unsupportedReasons[reason] = (score.unsupportedReasons[reason] ?? 0) + 1;
+            } else if (bundle.requests[r]!.operations[o]!.kind.startsWith("sql.")) {
+              score.verifiedInlineOperations++;
+            }
+          }
+        }
+      }
+      score.unsupportedOperations += unsupported;
+      if (unsupported) score.partial++;
+      else score.passed++;
       return;
     }
     const score = scores[engine];
@@ -400,7 +456,7 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
 
   async function loop(): Promise<void> {
     const lean = new LeanSpecWorker(resolveLeanSpecBinary());
-    const targets = new Map<Level2SdkEngine, LeanSpecWorker>();
+    const targets = new Map<Level2SdkEngine, LeanSpecWorker<TargetRequestResult>>();
     try {
       for (const engine of sdkEngines) {
         targets.set(engine, createLevel2Target(engine));
@@ -435,7 +491,7 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
         const responses = await Promise.all(
           sdkEngines.map(async (engine) => {
             const worker = targets.get(engine)!;
-            const perBundle = new Map<number, WorkerResponse>();
+            const perBundle = new Map<number, TargetWorkerResponse>();
             for (const [i, task] of batchTasks.entries()) {
               if (DIALECT_BY_ENGINE[engine] !== task.dialect) continue;
               perBundle.set(i, await timed(engine, () => evaluateTarget(worker, bundles[i]!)));

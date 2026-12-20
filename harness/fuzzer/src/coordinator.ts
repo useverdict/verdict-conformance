@@ -7,7 +7,12 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { evaluateBundle } from "@useverdict/oracle";
-import type { RequestResult, SemanticBundle, WorkerResponse } from "@useverdict/oracle";
+import type {
+  OperationResult,
+  RequestResult,
+  SemanticBundle,
+  WorkerResponse,
+} from "@useverdict/oracle";
 import { evaluateBatchWithSouffleAsync, evaluateWithSouffle } from "verdict-conformance-souffle";
 import { generateBundle } from "./generator.js";
 import { shrinkBundle } from "./shrinker.js";
@@ -39,14 +44,25 @@ export class WorkerFailure extends Error {
   }
 }
 
+/** Production workers can report a documented capability limit for an individual operation. */
+export type TargetOperationResult = OperationResult | { kind: "unsupported"; reason: string };
+export type TargetRequestResult = {
+  id: string;
+  operations: { id: string; result: TargetOperationResult }[];
+};
+export type WorkerResponseFor<R extends TargetRequestResult> =
+  | { id: string; ok: true; requests: R[] }
+  | Extract<WorkerResponse, { ok: false }>;
+export type TargetWorkerResponse = WorkerResponseFor<TargetRequestResult>;
+
 /**
  * Persistent NDJSON stdio client for one `verdict-spec --stdio` subprocess.
  */
-export class LeanSpecWorker {
+export class LeanSpecWorker<R extends TargetRequestResult = RequestResult> {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<
     string,
-    { resolve: (value: RequestResult[]) => void; reject: (error: Error) => void }
+    { resolve: (value: R[]) => void; reject: (error: Error) => void }
   >();
   private nextId = 0;
   private stderr = "";
@@ -62,9 +78,9 @@ export class LeanSpecWorker {
     const rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     rl.on("line", (line) => {
       if (!line.trim()) return;
-      let response: WorkerResponse;
+      let response: WorkerResponseFor<R>;
       try {
-        response = JSON.parse(line) as WorkerResponse;
+        response = JSON.parse(line) as WorkerResponseFor<R>;
       } catch (error) {
         this.failAll(new Error(`Invalid JSON from ${label}: ${String(error)}`));
         return;
@@ -90,10 +106,10 @@ export class LeanSpecWorker {
     });
   }
 
-  evaluate(bundle: SemanticBundle): Promise<RequestResult[]> {
+  evaluate(bundle: SemanticBundle): Promise<R[]> {
     if (this.closed) return Promise.reject(new Error("LeanSpecWorker is closed"));
     const id = `req_${this.nextId++}`;
-    return new Promise<RequestResult[]>((resolvePromise, rejectPromise) => {
+    return new Promise<R[]>((resolvePromise, rejectPromise) => {
       this.pending.set(id, { resolve: resolvePromise, reject: rejectPromise });
       const payload = JSON.stringify({ id, bundle }) + "\n";
       this.child.stdin.write(payload, (error) => {
@@ -155,9 +171,10 @@ export class LeanSpecPool {
  */
 export function diffRequestResults(
   leftLabel: string,
-  left: RequestResult[],
+  left: TargetRequestResult[],
   rightLabel: string,
-  right: RequestResult[],
+  right: TargetRequestResult[],
+  allowUnsupportedTarget = false,
 ): string | null {
   if (left.length !== right.length) {
     return `${leftLabel} returned ${left.length} requests vs ${rightLabel} returned ${right.length}`;
@@ -171,7 +188,21 @@ export function diffRequestResults(
     for (let o = 0; o < lr.operations.length; o++) {
       const lo = lr.operations[o]!;
       const ro = rr.operations[o]!;
-      if (lo.id !== ro.id || !isDeepStrictEqual(lo.result, ro.result)) {
+      if (lo.result.kind === "unsupported")
+        return `Reference ${leftLabel} returned unsupported at request=${lr.id} op=${lo.id}`;
+      if (
+        lo.id === ro.id &&
+        ro.result.kind === "unsupported" &&
+        allowUnsupportedTarget &&
+        typeof ro.result.reason === "string" &&
+        ro.result.reason.trim()
+      )
+        continue;
+      if (
+        lo.id !== ro.id ||
+        ro.result.kind === "unsupported" ||
+        !isDeepStrictEqual(lo.result, ro.result)
+      ) {
         return `Mismatch at request=${lr.id} op=${lo.id}: ${leftLabel}=${JSON.stringify(lo.result)} vs ${rightLabel}=${JSON.stringify(ro.result)}`;
       }
     }

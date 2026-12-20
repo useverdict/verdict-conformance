@@ -126,6 +126,14 @@ function printScorecard(summary: Level2CampaignSummary): void {
       .join(", ");
     console.log(
       `${engine.padEnd(width)}  passed=${score.passed} failed=${score.failed} skipped=${score.skipped} (${(score.elapsedMs / 1000).toFixed(1)}s)` +
+        (engine === "go-sqlgen-inline"
+          ? `\n${" ".repeat(width)}  partial=${score.partial} verified inline operations=${score.verifiedInlineOperations} unsupported operations=${score.unsupportedOperations}`
+          : "") +
+        (score.unsupportedOperations
+          ? `\n${" ".repeat(width)}  unsupported reasons: ${Object.entries(score.unsupportedReasons)
+              .map(([reason, count]) => `${reason} (${count})`)
+              .join(", ")}`
+          : "") +
         (signatures ? `\n${" ".repeat(width)}  signatures: ${signatures}` : "") +
         (skips ? `\n${" ".repeat(width)}  skips: ${skips}` : ""),
     );

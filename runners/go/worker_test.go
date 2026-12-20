@@ -586,7 +586,7 @@ process.stdout.write(JSON.stringify({ supported, mutual }));
 	return payload.Supported, payload.Mutual
 }
 
-func diffRequestResults(leftLabel string, left []RequestResult, rightLabel string, right []RequestResult) string {
+func diffRequestResults(leftLabel string, left []RequestResult, rightLabel string, right []RequestResult, allowUnsupported ...bool) string {
 	if len(left) != len(right) {
 		return fmt.Sprintf("%s returned %d requests vs %s returned %d", leftLabel, len(left), rightLabel, len(right))
 	}
@@ -600,6 +600,15 @@ func diffRequestResults(leftLabel string, left []RequestResult, rightLabel strin
 			lo, ro := lr.Operations[o], rr.Operations[o]
 			if lo.ID != ro.ID {
 				return fmt.Sprintf("request=%s op %d id mismatch: %s=%s vs %s=%s", lr.ID, o, leftLabel, lo.ID, rightLabel, ro.ID)
+			}
+			if ro.Result.Kind == "unsupported" {
+				return fmt.Sprintf("reference %s returned unsupported at request=%s op=%s", rightLabel, rr.ID, ro.ID)
+			}
+			if lo.Result.Kind == "unsupported" {
+				if len(allowUnsupported) > 0 && allowUnsupported[0] && lo.Result.Reason != "" {
+					continue
+				}
+				return fmt.Sprintf("unexpected unsupported from %s at request=%s op=%s", leftLabel, lr.ID, lo.ID)
 			}
 			lj, _ := json.Marshal(lo.Result)
 			rj, _ := json.Marshal(ro.Result)
@@ -784,6 +793,7 @@ func TestLevel2ParityPGXStdSQLInlineAndAOT(t *testing.T) {
 		}
 	}()
 
+	unsupported, inline := 0, 0
 	batchRequests := make([]WorkerRequest, 0, len(seeds)+2)
 	for i, s := range seeds {
 		pgxGot, wErr := pgxWorker.EvaluateBundle(ctx, s.Bundle)
@@ -806,11 +816,31 @@ func TestLevel2ParityPGXStdSQLInlineAndAOT(t *testing.T) {
 		if wErr != nil {
 			t.Fatalf("Level 2 sqlgen-inline failed on seed %s: [%s] %s", s.Bundle.Seed, wErr.Code, wErr.Message)
 		}
-		if diff := diffRequestResults("l2-inline", inlineGot, "oracle", s.Expected); diff != "" {
+		if diff := diffRequestResults("l2-inline", inlineGot, "oracle", s.Expected, true); diff != "" {
 			t.Fatalf("Level 2 sqlgen-inline vs oracle mismatch on seed %s:\n%s", s.Bundle.Seed, diff)
 		}
 
+		for r, request := range inlineGot {
+			for o, output := range request.Operations {
+				if output.Result.Kind == "unsupported" {
+					if !strings.HasPrefix(s.Bundle.Requests[r].Operations[o].Kind, "sql.") {
+						t.Fatalf("non-SQL operation reported unsupported: %s", output.ID)
+					}
+					if output.Result.Reason != "context-relation" && output.Result.Reason != "mixed-storage-authorized-ids" {
+						t.Fatalf("unexpected unsupported reason: %s", output.Result.Reason)
+					}
+					unsupported++
+				} else if strings.HasPrefix(s.Bundle.Requests[r].Operations[o].Kind, "sql.") {
+					inline++
+				}
+			}
+		}
+
 		batchRequests = append(batchRequests, WorkerRequest{ID: fmt.Sprintf("l2-%d", i), Bundle: s.Bundle})
+	}
+
+	if unsupported == 0 || inline == 0 {
+		t.Fatalf("expected both unsupported and supported inline operations, got %d unsupported and %d supported", unsupported, inline)
 	}
 
 	// Verify stdsql Close drops its isolated scratch schema.
@@ -1165,7 +1195,7 @@ func TestLevel2TimestamptzMappedEpochsAndInt64Extremes(t *testing.T) {
 			if wErr != nil {
 				t.Fatalf("%s EvaluateBundle failed: [%s] %s", tc.name, wErr.Code, wErr.Message)
 			}
-			if diff := diffRequestResults(tc.name, got, "oracle", expected); diff != "" {
+			if diff := diffRequestResults(tc.name, got, "oracle", expected, tc.opts.SQLGenInline); diff != "" {
 				t.Fatalf("%s vs oracle mismatch:\n%s", tc.name, diff)
 			}
 		})
@@ -1318,9 +1348,9 @@ func TestSQLGenInlineHostQueriesAndContextRejection(t *testing.T) {
 				Action:          "read",
 				CandidateDomain: orderedCandidates,
 			}
-			outcome, supported, err := runInlineSQLExistsForType(ctx, w.exec, gen, bundle, req, op, "Document", orderedCandidates)
-			if err != nil || !supported {
-				t.Fatalf("runInlineSQLExistsForType(correlated=%t) failed: supported=%t err=%v", correlated, supported, err)
+			outcome, reason, err := runInlineSQLExistsForType(ctx, w.exec, gen, bundle, req, op, "Document", orderedCandidates)
+			if err != nil || reason != "" {
+				t.Fatalf("runInlineSQLExistsForType(correlated=%t) failed: reason=%s err=%v", correlated, reason, err)
 			}
 			if !reflect.DeepEqual(outcome.Rows, wantOrdered) {
 				t.Fatalf("ordered duplicate rows mismatch:\ngot:  %#v\nwant: %#v\nsql:\n%s", outcome.Rows, wantOrdered, outcome.ExpandedSQL)
@@ -1337,13 +1367,21 @@ func TestSQLGenInlineHostQueriesAndContextRejection(t *testing.T) {
 			ResourceType:    "Document",
 			CandidateDomain: orderedCandidates,
 		}
-		res, supported, err := executeInlineSQLEnumerate(ctx, w.exec, gen, bundle, req, op)
-		if err != nil || !supported {
-			t.Fatalf("executeInlineSQLEnumerate failed: supported=%t err=%v", supported, err)
+		res, err := executeInlineSQLEnumerate(ctx, w.exec, gen, bundle, req, op)
+		if err != nil {
+			t.Fatalf("executeInlineSQLEnumerate failed: %v", err)
 		}
 		want := valuesResult([]GroundValue{doc1})
 		if !reflect.DeepEqual(res, want) {
 			t.Fatalf("sql.enumerate mismatch: got %#v, want %#v", res, want)
+		}
+	})
+
+	t.Run("mixed-storage enumeration is unsupported", func(t *testing.T) {
+		op := BundleOperation{ID: "mixed", Kind: "sql.enumerate", Actor: &actor, Action: "read", ResourceType: "Document", CandidateDomain: orderedCandidates}
+		res, err := executeInlineSQLEnumerate(ctx, w.exec, gen, bundle, req, op)
+		if err != nil || res.Kind != "unsupported" || res.Reason != "mixed-storage-authorized-ids" {
+			t.Fatalf("expected unsupported mixed-storage operation, got %#v err=%v", res, err)
 		}
 	})
 
@@ -1362,6 +1400,15 @@ allow(u: User, "read", d: Document) if ctx_grant(u, d);
 		if err == nil || !strings.Contains(err.Error(), "@context") {
 			t.Fatalf("expected @context rejection error, got %v", err)
 		}
+		ctxBundle := SemanticBundle{Declarations: Declarations{Entities: []string{"User", "Document"}}, RenderedPolicyVd: ctxPolicy}
+		for _, kind := range []string{"sql.exists", "sql.enumerate"} {
+			op := BundleOperation{ID: kind, Kind: kind, Actor: &actor, Action: "read", ResourceType: "Document", CandidateDomain: orderedCandidates}
+			res, err := executeInlineSQLOperation(ctx, w.exec, ctxGen, ctxBundle, BundleRequest{}, op)
+			if err != nil || res.Kind != "unsupported" || res.Reason != "context-relation" {
+				t.Fatalf("expected unsupported context operation %s, got %#v err=%v", kind, res, err)
+			}
+		}
+
 	})
 
 	t.Run("rejects host SQL lint violation without panicking", func(t *testing.T) {
