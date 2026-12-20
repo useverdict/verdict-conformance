@@ -1,7 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import { createSqliteEngine } from "@useverdict/engine";
 import { NodeSqliteAdapter } from "@useverdict/engine/sqlite";
-import { createFactSources, parseAndCompileProgram, parseProgram } from "@useverdict/language";
+import {
+  CompileError,
+  LexError,
+  ParseError,
+  ProgramValidationError,
+  createFactSources,
+  parseAndCompileProgram,
+  parseProgram,
+} from "@useverdict/language";
 import { createPostgresSqlCompiler } from "@useverdict/postgres";
 import { createSqliteBackend, createSqliteSource } from "@useverdict/sqlite";
 import { createNodeSqliteAdapter } from "@useverdict/sqlite/node";
@@ -40,7 +48,7 @@ export type NegativeVdResponse =
 /**
  * Exercise `@useverdict/language` parsing/compilation and `@useverdict/verdict` client assembly
  * on a potentially malformed `.vd` program, returning `{ rejected: true }` whenever a structured
- * `Error` is thrown and `{ rejected: false }` if the program compiles cleanly.
+ * validation diagnostic is thrown and `{ rejected: false }` if the program compiles cleanly.
  */
 export function evaluateNegativeVd(policyVd: string, inlineSql?: string): NegativeVdResult {
   try {
@@ -93,13 +101,32 @@ export function evaluateNegativeVd(policyVd: string, inlineSql?: string): Negati
     }
     return { rejected: false };
   } catch (error) {
-    if (error instanceof Error) {
+    if (isValidationDiagnostic(error)) {
       return {
         rejected: true,
         errorName: error.name,
         errorMessage: error.message,
       };
     }
-    throw new Error(`Non-Error value thrown during negative .vd evaluation: ${String(error)}`);
+    throw error;
   }
+}
+
+/** Recognize input diagnostics exposed by the SDK; internal exceptions must escape. */
+function isValidationDiagnostic(error: unknown): error is Error {
+  if (
+    error instanceof LexError ||
+    error instanceof ParseError ||
+    error instanceof CompileError ||
+    error instanceof ProgramValidationError
+  )
+    return true;
+  if (!(error instanceof Error)) return false;
+  // The released SQL template API wraps its plain input errors with source locations.
+  if (error.name !== "Error" || !/^fuzz\.sql:\d+:\d+: /.test(error.message)) return false;
+  const cause = error.cause;
+  if (!(cause instanceof Error) || cause.name !== "Error") return false;
+  return /^(?:unknown Verdict SQL function |verdict\.\w+ requires |missing closing parenthesis$|(?:actor|resource): unknown concrete policy type |undeclared runtime binding |action must be a single-quoted string literal$)/.test(
+    cause.message,
+  );
 }

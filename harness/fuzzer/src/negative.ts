@@ -61,18 +61,18 @@ type Score = {
 };
 
 /** Host SQL snippets fed to `sqlgen.InlineSQL` through the Go negative worker. */
+const INLINE_SQL_POLICY = `@database("postgres")
+@table("permissions", actor: "text", resource: "text") declare direct(User, Document);
+allow(u, "read", d) if direct(u, d);`;
+
 const INLINE_SQL_SNIPPETS = [
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(User($1::text), 'read', Document(c.id::text))`,
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(User($1::text), 'read', Document(c.id::text), $g_0 => $2::text)`,
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(User($1::text), 'read', Document(c.id))`,
-  `SELECT c.id FROM docs AS c WHERE c.x = 1 OR verdict.is_authorized(User($1::text), 'read', Document(c.id::text))`,
-  `SELECT c.id FROM docs AS c JOIN verdict.authorized_ids(User($1::text), 'read', Document) AS permitted(id) ON permitted.id = c.id`,
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(Foo($1::text), 'read', Document(c.id::text))`,
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(User($1::text), 'read')`,
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(User($1::text), 'read', Document(c.id::text`,
-  `SELECT c.id FROM docs AS c WHERE verdict.authorized_ids(User($1::text), 'read', Document)`,
-  `SELECT c.\u0000 FROM docs`,
-  `SELECT c.id FROM docs AS c WHERE verdict.is_authorized(User('unterminated), 'read', Document(c.id::text))`,
+  `SELECT verdict.is_authorized(User($1::text), 'read')`,
+  `SELECT verdict.is_authorized(User($1::text), 'read', Document(c.id::text)`,
+  `SELECT verdict.is_authorized(Foo($1::text), 'read', Document(c.id::text))`,
+  `SELECT verdict.is_authorized(User($1::text), 'read', Document(c.id::text), $unknown => $2::text)`,
+  `SELECT verdict.unknown(User($1::text), 'read', Document(c.id::text))`,
+  `SELECT verdict.authorized_ids(User($1::text), 'read', Document(c.id::text))`,
+  `SELECT verdict.is_authorized(User($1::text), read, Document(c.id::text))`,
 ];
 
 /**
@@ -258,6 +258,14 @@ export function declaresUntypedTableArg(policyVd: string): boolean {
  */
 export function generateNegativeCase(seed: string): NegativeCase {
   const rng = new Prng(`negative:${seed}`);
+  if (rng.bool(0.5)) {
+    return {
+      id: seed,
+      policyVd: INLINE_SQL_POLICY,
+      inlineSql: rng.pick(INLINE_SQL_SNIPPETS),
+      mutation: "host-sql",
+    };
+  }
   const level = rng.bool(0.5) ? "deductive" : "physical-sql";
   const base = generateBundle({
     seed: `neg-base-${seed}`,
@@ -269,11 +277,9 @@ export function generateNegativeCase(seed: string): NegativeCase {
       : {}),
   });
   const { policyVd, mutation } = mutatePolicyVd(rng, base.renderedPolicyVd);
-  const inlineSql = rng.bool(0.5) ? rng.pick(INLINE_SQL_SNIPPETS) : undefined;
   return {
     id: seed,
     policyVd,
-    ...(inlineSql !== undefined ? { inlineSql } : {}),
     mutation,
   };
 }
