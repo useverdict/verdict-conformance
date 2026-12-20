@@ -298,10 +298,10 @@ jobs:
             }
 
             if (phase === "bootstrap") {
-              console.log(`Publishing ${target.tag} via bootstrap NPM_TOKEN...`);
+              console.log(`Staging ${target.tag} via bootstrap NPM_TOKEN...`);
               execFileSync(
                 "pnpm",
-                ["dlx", "npm@11.15.0", "publish", tarball, "--access", "public", "--provenance", ...distTagArgs],
+                ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public", "--provenance", ...distTagArgs],
                 { stdio: "inherit", env: publishEnv },
               );
             } else {
