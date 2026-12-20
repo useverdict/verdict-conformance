@@ -6,27 +6,22 @@ This repository verifies that Verdict's production SQL compilers (`useverdict.de
 
 ## Verification architecture
 
-Verdict combines a machine-checked Lean 4 executable specification with differential fuzzing, checking its SQL compilers against the executable specification. [AWS Cedar](https://www.cedarpolicy.com/) uses a similar approach, proving core semantic properties in Lean 4 and verifying implementation conformance through randomized fuzzing. Verdict extends this model to compiled SQL executed on real databases and adds a third-party Datalog engine to the oracle suite.
+Verdict combines a machine-checked Lean 4 executable specification with differential fuzzing across three non-overlapping verification loops. [AWS Cedar](https://www.cedarpolicy.com/) uses a similar proof-and-fuzzing split, proving core semantic properties in Lean 4 and checking implementation conformance through randomized differential testing. Verdict extends that model to compiled SQL executed on real PostgreSQL and SQLite databases, cross-checks its reference semantics against an external C++ Datalog engine, and exports a zero-dependency Node.js harness so SDK repositories can gate every change without native proof or Datalog toolchains.
 
 ```text
-                    Typed policy and table generator
-                                  |
-                 +----------------+----------------+
-                 |                                 |
-          Oracle Triad campaign           Production campaigns
-                 |                                 |
-       Lean == Soufflé == TS oracle       Lean expected results
-                 |                                 |
-       Fail on any disagreement           Compare Go and TypeScript
-                                          on PostgreSQL and SQLite
-                                                   |
-                                          Cross-operation parity
-                                          Sequential cache checks
-                 |                                 |
-                 +----------------+----------------+
-                                  |
-                       Minimize discrepancies
-                         and save reproducers/
+                       Shared workload generator & shrinker
+                            (@useverdict/conformance)
+                                        |
+        +-------------------------------+-------------------------------+
+        |                               |                               |
+  1. Oracle Triad gate         2. Portable SDK CI gates       3. Released-SDK Lean audits
+  (verdict-conformance)         (verdict & verdict-go)          (verdict-conformance)
+        |                               |                               |
+  Lean 4 == Soufflé ==          Candidate Go / TS code          Published Go / TS releases
+   @useverdict/oracle            vs. @useverdict/oracle          vs. Lean 4 verdict-spec
+        |                               |                               |
+  Certifies the portable        Fast PR smoke + full            Direct Lean 4 audit on
+  TS oracle before release      main-branch conformance         PostgreSQL & SQLite -> reproducers/
 ```
 
 For wire contracts, capability gating, intra-engine parity checks, and persistent worker architecture, see [Conformance architecture](docs/architecture.md).
@@ -37,7 +32,7 @@ Verifying a SQL compiler requires an independent reference implementation, or or
 
 - **Lean 4 (`lean/verdict-spec`):** Formalizes Verdict's core deductive semantics (`VerdictSpec/Core.lean`) and nullable physical table projection (`VerdictSpec/Mapping.lean`), with machine-checked proofs in `VerdictSpec/Proofs.lean` compiling with zero `sorry`, zero `admit`, and zero custom axioms. Lean compiles this proved specification directly into an executable oracle (`verdict-spec --stdio`).
 - **64-bit Soufflé (`runners/souffle`):** A mature, independently built C++ Datalog engine with a distinct internal execution architecture, hardened outside Verdict by another community. Because Verdict's core language rests on finite stratified Datalog, Soufflé evaluates the same policies and datasets directly as an external cross-check.
-- **`@useverdict/oracle` (`packages/oracle`):** A compact, straightforward, dependency-free TypeScript implementation of textbook stratified least-fixed-point evaluation and in-memory row projection, with zero imports from Verdict's compilers. It provides an auditable Node.js reference evaluator kept in lockstep with Lean 4 and Soufflé.
+- **`@useverdict/oracle` (`packages/oracle`):** A compact, straightforward, dependency-free TypeScript implementation of textbook stratified least-fixed-point evaluation and in-memory row projection, with zero imports from Verdict's compilers. Once certified against Lean 4 and Soufflé in the Triad campaign, it powers [`@useverdict/conformance`](packages/conformance/README.md) for fast, native-binary-free conformance checks inside Verdict's SDK repositories.
 
 ## Proven vs. empirically tested
 
@@ -82,16 +77,17 @@ This verification approach has caught real correctness bugs across both the Go a
 
 ## Repository layout
 
-| Path                                                | Role                                                                                                               |
-| :-------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
-| [`lean/verdict-spec/`](lean/verdict-spec/README.md) | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                        |
-| [`packages/oracle/`](packages/oracle/README.md)     | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                    |
-| `runners/souffle/`                                  | Independent 64-bit Soufflé Datalog translator and runner                                                           |
-| `runners/go/`                                       | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)   |
-| `runners/ts/`                                       | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)           |
-| `harness/fuzzer/`                                   | Typed policy and table workload generator, capability-gated multi-engine coordinator, and delta-debugging shrinker |
-| [`reproducers/`](reproducers/README.md)             | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                        |
-| [`docs/architecture.md`](docs/architecture.md)      | Technical reference for the workload schema, wire contracts, capability gating, and shrinking                      |
+| Path                                                      | Role                                                                                                                 |
+| :-------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| [`lean/verdict-spec/`](lean/verdict-spec/README.md)       | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                          |
+| [`packages/oracle/`](packages/oracle/README.md)           | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                      |
+| [`packages/conformance/`](packages/conformance/README.md) | `@useverdict/conformance`: portable workload generator, delta-debugging shrinker, and `verdict-conformance` CLI      |
+| `runners/souffle/`                                        | Independent 64-bit Soufflé Datalog translator and runner                                                             |
+| `runners/go/`                                             | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)     |
+| `runners/ts/`                                             | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)             |
+| `harness/fuzzer/`                                         | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs |
+| [`reproducers/`](reproducers/README.md)                   | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                          |
+| [`docs/architecture.md`](docs/architecture.md)            | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking   |
 
 ## Running verification locally
 

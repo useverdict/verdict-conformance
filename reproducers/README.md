@@ -18,9 +18,9 @@ This directory stores minimized regression fixtures for every production compile
 
 ## Minimization and oracle verification
 
-During differential fuzzing, the harness generates typed policy, schema, and request workloads (`SemanticBundle`) and evaluates each one across the independent reference oracles (Lean 4 `verdict-spec --stdio`, 64-bit Soufflé, and `@useverdict/oracle`). All three reference oracles must reach 100% agreement on the expected result before any production SQL compiler is judged.
+The Oracle Triad campaign (`pnpm fuzz:triad`) cross-checks the shared workload generator across Lean 4 (`verdict-spec --stdio`), 64-bit Soufflé, and `@useverdict/oracle`, requiring 100% agreement across all three reference evaluators. Released-SDK audits in this repository (`pnpm fuzz:level1` and `pnpm fuzz:level2`) then evaluate published Go and TypeScript SQL compilers directly against Lean 4, while SDK repositories run [`@useverdict/conformance`](../packages/conformance/README.md) against in-process `@useverdict/oracle` on pull requests and `main` merges.
 
-When a production compiler diverges from the reference oracles, the harness runs delta-debugging shrinking over rules, table rows, and mappings to isolate a minimal failing `SemanticBundle`. Before writing the fixture to disk, the harness re-verifies the minimized bundle against Lean 4 (`verdict-spec --stdio`) to confirm the reduced case remains valid and unambiguous.
+When a production compiler diverges from the expected result, the delta-debugging shrinker reduces rules, table rows, and mappings to isolate a minimal failing `SemanticBundle`. In repository audits, the harness re-verifies the minimized bundle against Lean 4 (`verdict-spec --stdio`) before writing the fixture to disk; standalone `verdict-conformance` runs verify minimized fixtures against `@useverdict/oracle` and replay the fixed regression fixtures bundled under `packages/conformance/fixtures/`.
 
 Malformed-`.vd` negative fixtures follow the same minimization discipline: failing inputs are line-shrunk directly against the negative worker until only the lines required to trigger the panic remain.
 

@@ -1,8 +1,8 @@
 # `@useverdict/conformance`
 
-`@useverdict/conformance` is the portable differential fuzzing harness and CLI for Verdict SDKs. It generates deterministic `SemanticBundle` workloads, compares candidate SDK workers against [`@useverdict/oracle`](../oracle) in-process, shrinks failing cases via delta debugging, and replays fixed historical regressions in pure Node.js without a Lean 4 or Soufflé toolchain.
+`@useverdict/conformance` is the portable differential fuzzing harness and CLI for Verdict SDKs. It generates deterministic `SemanticBundle` workloads, compares candidate SDK workers against [`@useverdict/oracle`](../oracle/README.md) in-process, shrinks failing cases via delta debugging, and replays fixed historical regressions in pure Node.js without a Lean 4 or Soufflé toolchain.
 
-In [`useverdict/verdict-conformance`](https://github.com/useverdict/verdict-conformance), `@useverdict/oracle` and the shared workload generator are verified continuously against the Lean 4 `verdict-spec` executable specification and 64-bit Soufflé. SDK repositories pin `@useverdict/conformance` directly in pull request and release workflows so compiler and adapter changes are checked against the certified reference semantics in seconds.
+In [`useverdict/verdict-conformance`](https://github.com/useverdict/verdict-conformance), `@useverdict/oracle` and the shared workload generator are verified continuously against the Lean 4 `verdict-spec` executable specification and 64-bit Soufflé. SDK repositories pin `@useverdict/conformance` directly in pull request and `main`-branch CI workflows so compiler and adapter changes are checked against the certified reference semantics in seconds.
 
 ## CLI quickstart
 
@@ -11,28 +11,28 @@ Point `verdict-conformance` at one or more line-delimited JSON SDK workers (`[na
 ```sh
 # Level 1: deductive policy evaluation (recursion, stratified negation, deny dominance, request isolation)
 verdict-conformance level1 \
-  --worker "sqlite-split=node ./test/conformance-worker/dist/cli.js --level 1 --backend sqlite" \
-  --worker "postgres-1to1=node ./test/conformance-worker/dist/cli.js --level 1 --backend pg" \
+  --worker "sqlite-split=node ./test/conformance-worker/dist/cli.js --stdio --backend sqlite-split" \
+  --worker "postgres-1to1=node ./test/conformance-worker/dist/cli.js --stdio --backend postgres-1to1" \
   --seeds 200
 
 # Level 2: physical mapped-table SQL projection and pushdown (--dialect pg or sqlite, optional AOT workers)
 verdict-conformance level2 \
   --dialect pg \
-  --worker "go-pgx=./bin/drtworker --level 2 --backend pgx" \
-  --worker "go-stdsql=./bin/drtworker --level 2 --backend stdsql" \
-  --aot-worker "go-aot=./bin/drtworker --aot-batch --level 2" \
+  --worker "go-pgx=./bin/drtworker --stdio --adapter pgx" \
+  --worker "go-stdsql=./bin/drtworker --stdio --adapter stdsql" \
+  --aot-worker "go-aot=./bin/drtworker --aot-batch --aot-mode both --aot-driver pgx" \
   --seeds 200 --aot-seeds 25 --strict
 
 # Negative: mutated .vd policies and host-SQL templates must return structured responses without panics or hangs
 verdict-conformance negative \
-  --worker "go=./bin/drtworker --negative-stdio" \
+  --worker "go-negative=./bin/drtworker --negative-stdio" \
   --seeds 200 --strict
 
 # Reproducers: replay bundled regression fixtures shipped with the package
 verdict-conformance reproducers \
   --suite go \
-  --worker "./bin/drtworker --level 2 --backend sqlgen-inline" \
-  --negative-worker "./bin/drtworker --negative-stdio"
+  --worker "go-sqlgen-inline=./bin/drtworker --stdio --adapter pgx --sqlgen-inline" \
+  --negative-worker "go-negative=./bin/drtworker --negative-stdio"
 ```
 
 When a discrepancy occurs, `verdict-conformance` minimizes the failing `SemanticBundle` across requests, rules, facts, table rows, and candidate domains before writing `<target>-<seed>-<signature>.json` to `--out-dir` (`reproducers/` by default). Passing `--strict` treats every discrepancy, including modeled open SDK regressions, as a non-zero exit failure.
@@ -64,7 +64,7 @@ const summary = await runLevel1Campaign({
     {
       name: "go-dynamic",
       executable: "./bin/drtworker",
-      args: ["--stdio", "--level", "1"],
+      args: ["--stdio"],
     },
   ],
   seeds: 200,
@@ -76,7 +76,7 @@ if (summary.fatal) {
 }
 ```
 
-Workers communicate over `stdin`/`stdout` using the line-delimited JSON `WorkerRequest` and `WorkerResponse` wire types exported by [`@useverdict/oracle`](../oracle). Batch ahead-of-time codegen workers (`--aot-worker`) read line-delimited JSON `{ "id": string, "bundle": SemanticBundle }` envelopes from `stdin` until EOF and write `[{ "mode": "specialized" | "shared", "responses": WorkerResponse[] }]` to `stdout`.
+Workers communicate over `stdin`/`stdout` using the line-delimited JSON `WorkerRequest` and `WorkerResponse` wire types exported by [`@useverdict/oracle`](../oracle/README.md). Batch ahead-of-time codegen workers (`--aot-worker`) read line-delimited JSON `{ "id": string, "bundle": SemanticBundle }` envelopes from `stdin` until EOF and write `[{ "mode": "specialized" | "shared", "responses": WorkerResponse[] }]` to `stdout`.
 
 ## License
 

@@ -1,10 +1,22 @@
 # Conformance architecture
 
-This document describes how Verdict's conformance harness generates typed workloads, compares production SQL compilers against Lean, gates optional SDK capabilities, manages persistent workers, and shrinks failing cases. For the high-level verification model and proven-vs-tested boundary, see the [root README](../README.md) and [`lean/verdict-spec/README.md`](../lean/verdict-spec/README.md).
+This document describes how Verdict partitions conformance verification across three non-overlapping loops, generates typed `SemanticBundle` workloads, gates optional SDK capabilities, manages persistent workers, and shrinks failing cases. For the high-level verification model and proven-vs-tested boundary, see the [root README](../README.md) and [`lean/verdict-spec/README.md`](../lean/verdict-spec/README.md).
+
+## Three-loop verification topology
+
+Because equivalence across the three reference evaluators is transitive once established, Verdict separates native-oracle certification from day-to-day SDK pull request checks:
+
+| Loop                           | Where it runs                                                                | Reference evaluator(s)                                      | Targets under test                                                           | Cadence                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Oracle Triad certification** | `useverdict/verdict-conformance` (`pnpm fuzz:triad`)                         | Lean 4 `verdict-spec`, 64-bit Soufflé, `@useverdict/oracle` | Reference evaluators and workload generator                                  | Pull requests and nightly soak runs before any npm package release |
+| **Portable SDK gates**         | `useverdict/verdict` and `useverdict/verdict-go` (`@useverdict/conformance`) | In-process `@useverdict/oracle`                             | Co-located candidate TypeScript and Go workers                               | Smoke pass on pull requests; full pass on merges to `main`         |
+| **Released-SDK Lean audits**   | `useverdict/verdict-conformance` (`pnpm fuzz:level1`, `pnpm fuzz:level2`)    | Lean 4 `verdict-spec`                                       | Pinned published Go and TypeScript SDK releases (`runners/go`, `runners/ts`) | Generator/spec pull requests and nightly soak runs                 |
+
+Packaging the workload generator, shrinker, negative mutator, and bundled regression fixtures in [`@useverdict/conformance`](../packages/conformance/README.md) with [`@useverdict/oracle`](../packages/oracle/README.md) as its sole runtime dependency lets SDK repositories run deterministic differential fuzzing in Node.js without installing Lean 4 or Soufflé or cloning this repository at an unpinned branch.
 
 ## `SemanticBundle` representation
 
-To exercise query planning, optimization passes, and physical SQL lowering directly, the generator in `harness/fuzzer/` builds a valid, typed `SemanticBundle` AST first and projects it into each target's native input format:
+To exercise query planning, optimization passes, and physical SQL lowering directly, the generator in `packages/conformance/` builds a valid, typed `SemanticBundle` AST first and projects it into each target's native input format:
 
 - **Independent reference oracles (`lean/verdict-spec`, `@useverdict/oracle`, `runners/souffle`):** Evaluate the structured `SemanticBundle` directly (with `runners/souffle` translating the AST into `.dl` and `.facts` files), keeping `.vd` parsing out of Lean 4.
 - **Production compilers (`runners/go`, `runners/ts`):** Receive the deterministically rendered `.vd` policy string (`renderedPolicyVd`), materialize PostgreSQL or SQLite tables from the bundle's raw rows, and run the public SDK APIs on real databases.
@@ -70,18 +82,18 @@ Rather than restricting the generator to the lowest common denominator, each tar
 
 ## Persistent worker pool
 
-To run thousands of randomized database schemas with minimal per-seed process startup and zero schema lock contention, `harness/fuzzer/` manages persistent worker pools over line-delimited JSON (`NDJSON`) on stdin/stdout.
+To run thousands of randomized database schemas with minimal per-seed process startup and zero schema lock contention, `packages/conformance/` and `harness/fuzzer/` drive persistent worker pools over line-delimited JSON (`NDJSON`) on `stdin`/`stdout`.
 
-Each production campaign worker slot owns a persistent `verdict-spec --stdio` process and the selected SDK workers. Go and TypeScript workers use dedicated scratch PostgreSQL schemas and TypeScript also uses in-memory SQLite. Triad worker slots evaluate the TypeScript oracle in-process, use a pool of Lean processes, and batch Soufflé invocations. For Go AOT coverage, `verdict-gen` compilation is amortized by compiling batches of generated policies together rather than paying `go build` startup on each seed.
+In this repository's released-SDK campaigns, each worker slot owns a persistent `verdict-spec --stdio` process alongside the selected Go and TypeScript SDK workers (`runners/go` and `runners/ts`), using isolated scratch PostgreSQL schemas and in-memory SQLite instances. Triad worker slots evaluate `@useverdict/oracle` in-process, maintain a pool of `verdict-spec --stdio` processes, and batch Soufflé invocations. In SDK repositories, `verdict-conformance` evaluates `@useverdict/oracle` in-process and drives each repository's co-located worker over the same NDJSON protocol. For Go AOT coverage, `verdict-gen` compilation is amortized across batches of generated policies rather than invoking `go build` per seed.
 
 ## Automatic delta-debugging shrinker
 
-On any discrepancy or unexpected error, `harness/fuzzer/src/shrinker.ts` reduces the failing `SemanticBundle` to a minimal reproducer through a deterministic pipeline:
+On any discrepancy or unexpected error, `packages/conformance/src/shrinker.ts` reduces the failing `SemanticBundle` to a minimal reproducer through a deterministic pipeline:
 
 1. Isolate the failing request and operation within `requests[]`.
 2. Prune unused rules and declarations while preserving the failure.
 3. Binary-search physical table rows and `@context` facts to remove irrelevant data.
-4. Re-verify the minimized fixture against Lean 4 (`verdict-spec --stdio`) before saving the reproducer.
+4. Re-verify the minimized fixture against the active reference evaluator (Lean 4 `verdict-spec --stdio` in repository audits, or `@useverdict/oracle` in standalone `verdict-conformance` runs) before writing the reproducer JSON.
 
 ### SQL inlining operation support
 
