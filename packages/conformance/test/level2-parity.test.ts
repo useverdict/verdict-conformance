@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { evaluateBundle, validateSemanticBundle } from "@useverdict/oracle";
 import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
 import { expect, test } from "vitest";
@@ -309,7 +311,7 @@ test("Level 2 classifier keeps the modeled regressions tight and everything else
   const sqliteBundle = campaignLevel2Bundle("l2-classifier-sqlite", "sqlite");
   const pgBundle = campaignLevel2Bundle("l2-classifier-pg", "pg");
 
-  // Known TS signatures.
+  // Graduated TS signatures report exact diagnostics while remaining fatal.
   expect(
     assessLevel2Result(
       "sqlite-mapped",
@@ -321,7 +323,7 @@ test("Level 2 classifier keeps the modeled regressions tight and everything else
         "sql.exists [unsupported-subquery-comparison]: boom",
       ),
     ),
-  ).toMatchObject({ known: true, signature: "sqlite-subquery-comparison" });
+  ).toMatchObject({ known: false, signature: "sqlite-subquery-comparison" });
   expect(
     assessLevel2Result(
       "postgres-mapped",
@@ -333,7 +335,7 @@ test("Level 2 classifier keeps the modeled regressions tight and everything else
         "sql.exists [clause-scope] Clause goal must use the clause scope",
       ),
     ),
-  ).toMatchObject({ known: true, signature: "pg-clause-scope" });
+  ).toMatchObject({ known: false, signature: "pg-clause-scope" });
   expect(
     assessLevel2Result(
       "postgres-mapped",
@@ -521,10 +523,13 @@ test("missing fact relation is modeled only for deny-only enumeration with share
     'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["direct",2].';
   const response = syntheticResponse(false, "EVALUATION_ERROR", message);
   expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
-    known: true,
+    known: false,
     signature: "pg-missing-relation",
   });
-  expect(assessLevel2Result("go-pgx", bundle, [], response)).toMatchObject({ known: false });
+  expect(assessLevel2Result("go-pgx", bundle, [], response)).toMatchObject({
+    known: false,
+    signature: "evaluation_error",
+  });
   expect(
     assessLevel2Result(
       "postgres-mapped",
@@ -532,10 +537,11 @@ test("missing fact relation is modeled only for deny-only enumeration with share
       [],
       syntheticResponse(false, "EVALUATION_ERROR", message.replace('"direct"', '"absent"')),
     ),
-  ).toMatchObject({ known: false });
+  ).toMatchObject({ known: false, signature: "evaluation_error" });
   bundle.rules.denies = [];
   expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
     known: false,
+    signature: "evaluation_error",
   });
 });
 
@@ -545,7 +551,7 @@ test("missing runtime relation must reference a declared global in a deny-only e
     'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["verdict_runtime_g_1",1].';
   const response = syntheticResponse(false, "EVALUATION_ERROR", message);
   expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
-    known: true,
+    known: false,
     signature: "pg-missing-relation",
   });
   expect(
@@ -555,7 +561,7 @@ test("missing runtime relation must reference a declared global in a deny-only e
       [],
       syntheticResponse(false, "EVALUATION_ERROR", message.replace("g_1", "g_0")),
     ),
-  ).toMatchObject({ known: false });
+  ).toMatchObject({ known: false, signature: "evaluation_error" });
 });
 
 test("normalized runtime relation names retain the missing-relation classification", () => {
@@ -566,7 +572,7 @@ test("normalized runtime relation names retain the missing-relation classificati
     'req_1/enum_2 enumerate [invalid-plan]: EngineError: Missing relation normalized:["verdict_runtime_g_0",1].',
   );
   expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
-    known: true,
+    known: false,
     signature: "pg-missing-relation",
   });
 });
@@ -579,7 +585,45 @@ test("a deny helper with distinct branches can lose a fact relation referenced i
     'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["direct",2].',
   );
   expect(assessLevel2Result("postgres-mapped", bundle, [], response)).toMatchObject({
-    known: true,
+    known: false,
     signature: "pg-missing-relation",
   });
+});
+
+test("Level 2 pg-outer-column-initplan and sqlite-bigint-global are fatal with exact signatures", () => {
+  const workspaceRoot = resolve(import.meta.dirname, "../../..");
+
+  const initPlanBundle = JSON.parse(
+    readFileSync(
+      resolve(workspaceRoot, "reproducers/ts-0.3.0-alpha.0/pg-outer-column-initplan.json"),
+      "utf8",
+    ),
+  ) as SemanticBundle;
+  const initExpected = evaluateBundle(initPlanBundle);
+  const initActual = structuredClone(initExpected);
+  initActual[0]!.operations[0]!.result = { kind: "values", values: [] };
+  expect(
+    assessLevel2Result("postgres-mapped", initPlanBundle, initExpected, {
+      id: initPlanBundle.seed,
+      ok: true,
+      requests: initActual,
+    }),
+  ).toMatchObject({ known: false, signature: "pg-outer-column-initplan" });
+
+  const bigintBundle = JSON.parse(
+    readFileSync(
+      resolve(workspaceRoot, "reproducers/ts-0.3.0-alpha.0/sqlite-bigint-global.json"),
+      "utf8",
+    ),
+  ) as SemanticBundle;
+  const bigintExpected = evaluateBundle(bigintBundle);
+  const bigintActual = structuredClone(bigintExpected);
+  bigintActual[0]!.operations[0]!.result = { kind: "tuples", tuples: [] };
+  expect(
+    assessLevel2Result("sqlite-mapped", bigintBundle, bigintExpected, {
+      id: bigintBundle.seed,
+      ok: true,
+      requests: bigintActual,
+    }),
+  ).toMatchObject({ known: false, signature: "sqlite-bigint-global" });
 });

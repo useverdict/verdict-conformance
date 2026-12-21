@@ -1,0 +1,418 @@
+{
+  "version": 1,
+  "seed": "level2-pg-105",
+  "level": "physical-sql",
+  "capabilities": [
+    "core-deductive",
+    "core-mapped-pg",
+    "aot-shared",
+    "sql-inline",
+    "correlated",
+    "int64-full"
+  ],
+  "declarations": {
+    "entities": ["User", "Document", "Group"],
+    "predicates": [
+      {
+        "name": "edge",
+        "argTypes": ["User", "User"],
+        "kind": "fact"
+      },
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      },
+      {
+        "name": "attr",
+        "argTypes": ["Document", "string"],
+        "kind": "fact"
+      },
+      {
+        "name": "member",
+        "argTypes": ["User", "Group"],
+        "kind": "fact"
+      },
+      {
+        "name": "owns",
+        "argTypes": ["Group", "Document"],
+        "kind": "fact"
+      },
+      {
+        "name": "link",
+        "argTypes": ["User", "Document"],
+        "kind": "derived"
+      }
+    ],
+    "globals": [
+      {
+        "name": "g_1",
+        "typeName": "string"
+      }
+    ],
+    "tables": [
+      {
+        "predicate": "edge",
+        "tableName": "tbl_edge_1",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "User"
+          },
+          {
+            "column": "c1",
+            "termType": "User"
+          }
+        ]
+      },
+      {
+        "predicate": "attr",
+        "tableName": "tbl_attr_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "Document"
+          },
+          {
+            "column": "c1",
+            "termType": "string"
+          }
+        ]
+      },
+      {
+        "predicate": "member",
+        "tableName": "tbl_member_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "User"
+          },
+          {
+            "column": "c1",
+            "termType": "Group"
+          }
+        ]
+      },
+      {
+        "predicate": "owns",
+        "tableName": "tbl_owns_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "Group"
+          },
+          {
+            "column": "c1",
+            "termType": "Document"
+          }
+        ]
+      }
+    ]
+  },
+  "rules": {
+    "helpers": [
+      {
+        "id": "rh_6",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "member",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "m0",
+                  "typeName": "Group"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "owns",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "m0",
+                  "typeName": "Group"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "rh_7",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "attr",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "s0",
+                  "typeName": "string"
+                }
+              ]
+            },
+            {
+              "kind": "cmp",
+              "op": "lt",
+              "left": {
+                "kind": "var",
+                "name": "s0",
+                "typeName": "string"
+              },
+              "right": {
+                "kind": "global",
+                "name": "g_1",
+                "typeName": "string"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "allows": [],
+    "denies": [
+      {
+        "id": "rd_11",
+        "head": {
+          "predicate": "deny",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "delete"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "renderedPolicyVd": "@database(\"postgres\")\n\ndeclare $g_1: string;\n\n@table(\"tbl_edge_1\", c0: \"uuid\", c1: \"varchar\") declare edge(User, User);\n@table(\"tbl_attr_0\", c0: \"text\", c1: \"text\") declare attr(Document, string);\n@table(\"tbl_member_0\", c0: \"uuid\", c1: \"varchar\") declare member(User, Group);\n@table(\"tbl_owns_0\", c0: \"text\", c1: \"varchar\") declare owns(Group, Document);\n@context declare direct(User, Document);\n\nrh_6: link(u0, d0) if member(u0, m0) and owns(m0, d0);\nrh_7: link(u0, d0) if direct(u0, d0) and attr(d0, s0) and s0 < $g_1;\nrd_11: deny(u0, \"delete\", d0) if link(u0, d0);\n",
+  "groundFacts": [],
+  "physicalTables": [
+    {
+      "tableName": "tbl_edge_1",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "tbl_attr_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "tbl_member_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "tbl_owns_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {
+        "g_1": {
+          "kind": "string",
+          "value": "delete"
+        }
+      },
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "enum_2",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "33333333-3333-4333-8333-333333333333"
+          },
+          "action": "delete",
+          "resourceType": "Document"
+        }
+      ]
+    }
+  ]
+}

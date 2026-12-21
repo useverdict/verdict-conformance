@@ -1751,3 +1751,363 @@ func TestHistoricalUntypedTableArgumentNoPanic(t *testing.T) {
 		t.Fatalf("expected clean rejection, got %+v", response)
 	}
 }
+
+func TestBuildAOTBundleSpecActionDomains(t *testing.T) {
+	actor := GroundValue{Kind: "identity", EntityType: "User", ID: "alice"}
+	doc := GroundValue{Kind: "identity", EntityType: "Document", ID: "d1"}
+	baseRequests := []BundleRequest{
+		{
+			ID:              "req_0",
+			RuntimeBindings: map[string]GroundValue{},
+			ContextFacts:    []GroundFact{},
+			Operations: []BundleOperation{
+				{ID: "auth_read", Kind: "authorize", Actor: &actor, Action: "read", Resource: &doc},
+				{ID: "auth_write", Kind: "authorize", Actor: &actor, Action: "write", Resource: &doc},
+				{ID: "enum_write", Kind: "enumerate", Actor: &actor, Action: "write", ResourceType: "Document"},
+				{ID: "filt_write", Kind: "filter", Actor: &actor, Action: "write", Candidates: []GroundValue{doc}},
+			},
+		},
+	}
+
+	wantReadAllowed := []RequestResult{
+		{
+			ID: "req_0",
+			Operations: []OperationOutput{
+				{ID: "auth_read", Result: boolResult(true)},
+				{ID: "auth_write", Result: boolResult(false)},
+				{ID: "enum_write", Result: valuesResult([]GroundValue{})},
+				{ID: "filt_write", Result: valuesResult([]GroundValue{})},
+			},
+		},
+	}
+	wantAllDenied := []RequestResult{
+		{
+			ID: "req_0",
+			Operations: []OperationOutput{
+				{ID: "auth_read", Result: boolResult(false)},
+				{ID: "auth_write", Result: boolResult(false)},
+				{ID: "enum_write", Result: valuesResult([]GroundValue{})},
+				{ID: "filt_write", Result: valuesResult([]GroundValue{})},
+			},
+		},
+	}
+
+	t.Run("closed variable equality excludes unreferenced requested actions", func(t *testing.T) {
+		bundle := SemanticBundle{
+			Version:      1,
+			Seed:         "aot-closed-var-eq",
+			Level:        "deductive",
+			Capabilities: []string{"core-deductive"},
+			Declarations: Declarations{
+				Entities: []string{"User", "Document"},
+				Globals:  []GlobalDecl{},
+				Predicates: []PredicateDecl{
+					{Name: "direct", ArgTypes: []string{"User", "Document"}, Kind: "fact"},
+				},
+			},
+			Rules: Rules{
+				Helpers: []RuleAst{},
+				Denies:  []RuleAst{},
+				Allows: []RuleAst{
+					{
+						ID: "ra_0",
+						Head: RuleHead{
+							Predicate: "allow",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "act", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+						Body: &ConditionAst{
+							Kind: "and",
+							Items: []ConditionAst{
+								{Kind: "atom", Predicate: "direct", Terms: []RuleTerm{
+									{Kind: "var", Name: "u", TypeName: "User"},
+									{Kind: "var", Name: "d", TypeName: "Document"},
+								}},
+								{
+									Kind:  "cmp",
+									Op:    "eq",
+									Left:  &RuleTerm{Kind: "var", Name: "act", TypeName: "string"},
+									Right: &RuleTerm{Kind: "const", Value: &GroundValue{Kind: "string", Value: "read"}},
+								},
+							},
+						},
+					},
+				},
+			},
+			GroundFacts: []GroundFact{
+				{Predicate: "direct", Terms: []GroundValue{actor, doc}},
+			},
+			Requests: baseRequests,
+		}
+
+		spec := buildAOTBundleSpec(bundle)
+		res, ok := spec.Resources["Document"]
+		if !ok {
+			t.Fatalf("expected Document resource in spec, got %#v", spec.Resources)
+		}
+		if !reflect.DeepEqual(res.Actions, []string{"read"}) {
+			t.Fatalf("expected closed actions [read], got %#v", res.Actions)
+		}
+
+		aotRuns, err := EvaluateAOTBatch(context.Background(), testPostgresURL(), []WorkerRequest{{ID: "closed", Bundle: bundle}}, []string{"specialized"})
+		if err != nil {
+			t.Fatalf("EvaluateAOTBatch(closed) failed: %v", err)
+		}
+		if len(aotRuns) != 1 || len(aotRuns[0].Responses) != 1 || !aotRuns[0].Responses[0].OK {
+			t.Fatalf("unexpected AOT closed response: %#v", aotRuns)
+		}
+		if diff := diffRequestResults("aot-closed", aotRuns[0].Responses[0].Requests, "expected", wantReadAllowed); diff != "" {
+			t.Fatalf("aot-closed mismatch: %s", diff)
+		}
+	})
+
+	t.Run("helper-mediated closed equality restricts actions", func(t *testing.T) {
+		bundle := SemanticBundle{
+			Version:      1,
+			Seed:         "aot-helper-closed",
+			Level:        "deductive",
+			Capabilities: []string{"core-deductive"},
+			Declarations: Declarations{
+				Entities: []string{"User", "Document"},
+				Globals:  []GlobalDecl{},
+				Predicates: []PredicateDecl{
+					{Name: "direct", ArgTypes: []string{"User", "Document"}, Kind: "fact"},
+					{Name: "can_act", ArgTypes: []string{"User", "string", "Document"}, Kind: "derived"},
+				},
+			},
+			Rules: Rules{
+				Denies: []RuleAst{},
+				Helpers: []RuleAst{
+					{
+						ID: "rh_0",
+						Head: RuleHead{
+							Predicate: "can_act",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "a", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+						Body: &ConditionAst{
+							Kind: "and",
+							Items: []ConditionAst{
+								{Kind: "atom", Predicate: "direct", Terms: []RuleTerm{
+									{Kind: "var", Name: "u", TypeName: "User"},
+									{Kind: "var", Name: "d", TypeName: "Document"},
+								}},
+								{
+									Kind:  "cmp",
+									Op:    "eq",
+									Left:  &RuleTerm{Kind: "const", Value: &GroundValue{Kind: "string", Value: "read"}},
+									Right: &RuleTerm{Kind: "var", Name: "a", TypeName: "string"},
+								},
+							},
+						},
+					},
+				},
+				Allows: []RuleAst{
+					{
+						ID: "ra_0",
+						Head: RuleHead{
+							Predicate: "allow",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "act", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+						Body: &ConditionAst{
+							Kind:      "atom",
+							Predicate: "can_act",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "act", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+					},
+				},
+			},
+			GroundFacts: []GroundFact{
+				{Predicate: "direct", Terms: []GroundValue{actor, doc}},
+			},
+			Requests: baseRequests,
+		}
+
+		spec := buildAOTBundleSpec(bundle)
+		res, ok := spec.Resources["Document"]
+		if !ok {
+			t.Fatalf("expected Document resource in spec, got %#v", spec.Resources)
+		}
+		if !reflect.DeepEqual(res.Actions, []string{"read"}) {
+			t.Fatalf("expected helper-closed actions [read], got %#v", res.Actions)
+		}
+
+		aotRuns, err := EvaluateAOTBatch(context.Background(), testPostgresURL(), []WorkerRequest{{ID: "helper", Bundle: bundle}}, []string{"specialized"})
+		if err != nil {
+			t.Fatalf("EvaluateAOTBatch(helper) failed: %v", err)
+		}
+		if len(aotRuns) != 1 || len(aotRuns[0].Responses) != 1 || !aotRuns[0].Responses[0].OK {
+			t.Fatalf("unexpected AOT helper response: %#v", aotRuns)
+		}
+		if diff := diffRequestResults("aot-helper", aotRuns[0].Responses[0].Requests, "expected", wantReadAllowed); diff != "" {
+			t.Fatalf("aot-helper mismatch: %s", diff)
+		}
+	})
+
+	t.Run("open table string action column includes requested actions", func(t *testing.T) {
+		bundle := SemanticBundle{
+			Version:      1,
+			Seed:         "aot-open-table-action",
+			Level:        "deductive",
+			Capabilities: []string{"core-deductive"},
+			Declarations: Declarations{
+				Entities: []string{"User", "Document"},
+				Globals:  []GlobalDecl{},
+				Predicates: []PredicateDecl{
+					{Name: "grant", ArgTypes: []string{"User", "string", "Document"}, Kind: "fact"},
+				},
+			},
+			Rules: Rules{
+				Helpers: []RuleAst{},
+				Denies:  []RuleAst{},
+				Allows: []RuleAst{
+					{
+						ID: "ra_0",
+						Head: RuleHead{
+							Predicate: "allow",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "act", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+						Body: &ConditionAst{
+							Kind:      "atom",
+							Predicate: "grant",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "act", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+					},
+				},
+			},
+			GroundFacts: []GroundFact{
+				{Predicate: "grant", Terms: []GroundValue{actor, {Kind: "string", Value: "read"}, doc}},
+			},
+			Requests: baseRequests,
+		}
+
+		spec := buildAOTBundleSpec(bundle)
+		res, ok := spec.Resources["Document"]
+		if !ok {
+			t.Fatalf("expected Document resource in spec, got %#v", spec.Resources)
+		}
+		if !reflect.DeepEqual(res.Actions, []string{"read", "write"}) {
+			t.Fatalf("expected open actions [read write], got %#v", res.Actions)
+		}
+
+		aotRuns, err := EvaluateAOTBatch(context.Background(), testPostgresURL(), []WorkerRequest{{ID: "open", Bundle: bundle}}, []string{"specialized"})
+		if err != nil {
+			t.Fatalf("EvaluateAOTBatch(open) failed: %v", err)
+		}
+		if len(aotRuns) != 1 || len(aotRuns[0].Responses) != 1 || !aotRuns[0].Responses[0].OK {
+			t.Fatalf("unexpected AOT open response: %#v", aotRuns)
+		}
+		if diff := diffRequestResults("aot-open", aotRuns[0].Responses[0].Requests, "expected", wantReadAllowed); diff != "" {
+			t.Fatalf("aot-open mismatch: %s", diff)
+		}
+	})
+
+	t.Run("contradictory closed actions short-circuit via evaluateEmptyAOTBundle", func(t *testing.T) {
+		bundle := SemanticBundle{
+			Version:      1,
+			Seed:         "aot-contradictory-actions",
+			Level:        "deductive",
+			Capabilities: []string{"core-deductive"},
+			Declarations: Declarations{
+				Entities: []string{"User", "Document"},
+				Globals:  []GlobalDecl{},
+				Predicates: []PredicateDecl{
+					{Name: "direct", ArgTypes: []string{"User", "Document"}, Kind: "fact"},
+				},
+			},
+			Rules: Rules{
+				Helpers: []RuleAst{},
+				Denies:  []RuleAst{},
+				Allows: []RuleAst{
+					{
+						ID: "ra_0",
+						Head: RuleHead{
+							Predicate: "allow",
+							Terms: []RuleTerm{
+								{Kind: "var", Name: "u", TypeName: "User"},
+								{Kind: "var", Name: "act", TypeName: "string"},
+								{Kind: "var", Name: "d", TypeName: "Document"},
+							},
+						},
+						Body: &ConditionAst{
+							Kind: "and",
+							Items: []ConditionAst{
+								{Kind: "atom", Predicate: "direct", Terms: []RuleTerm{
+									{Kind: "var", Name: "u", TypeName: "User"},
+									{Kind: "var", Name: "d", TypeName: "Document"},
+								}},
+								{
+									Kind:  "cmp",
+									Op:    "eq",
+									Left:  &RuleTerm{Kind: "var", Name: "act", TypeName: "string"},
+									Right: &RuleTerm{Kind: "const", Value: &GroundValue{Kind: "string", Value: "read"}},
+								},
+								{
+									Kind:  "cmp",
+									Op:    "eq",
+									Left:  &RuleTerm{Kind: "var", Name: "act", TypeName: "string"},
+									Right: &RuleTerm{Kind: "const", Value: &GroundValue{Kind: "string", Value: "write"}},
+								},
+							},
+						},
+					},
+				},
+			},
+			GroundFacts: []GroundFact{
+				{Predicate: "direct", Terms: []GroundValue{actor, doc}},
+			},
+			Requests: baseRequests,
+		}
+
+		spec := buildAOTBundleSpec(bundle)
+		if len(spec.Resources) != 0 {
+			t.Fatalf("expected empty Resources for contradictory actions, got %#v", spec.Resources)
+		}
+
+		emptyResp, wErr := evaluateEmptyAOTBundle(WorkerRequest{ID: "empty", Bundle: bundle})
+		if wErr != nil || !emptyResp.OK {
+			t.Fatalf("evaluateEmptyAOTBundle failed: resp=%#v err=%#v", emptyResp, wErr)
+		}
+		if diff := diffRequestResults("empty-helper", emptyResp.Requests, "expected", wantAllDenied); diff != "" {
+			t.Fatalf("evaluateEmptyAOTBundle mismatch: %s", diff)
+		}
+
+		aotRuns, err := EvaluateAOTBatch(context.Background(), testPostgresURL(), []WorkerRequest{{ID: "empty", Bundle: bundle}}, []string{"specialized", "shared"})
+		if err != nil {
+			t.Fatalf("EvaluateAOTBatch(empty) failed: %v", err)
+		}
+		if len(aotRuns) != 2 {
+			t.Fatalf("expected 2 modes, got %d", len(aotRuns))
+		}
+		for _, run := range aotRuns {
+			if len(run.Responses) != 1 || !run.Responses[0].OK {
+				t.Fatalf("AOT mode %s failed on contradictory bundle: %#v", run.Mode, run.Responses)
+			}
+			if diff := diffRequestResults("aot-"+run.Mode, run.Responses[0].Requests, "expected", wantAllDenied); diff != "" {
+				t.Fatalf("AOT %s mismatch on contradictory bundle: %s", run.Mode, diff)
+			}
+		}
+	})
+}

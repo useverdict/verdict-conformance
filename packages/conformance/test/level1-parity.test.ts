@@ -66,7 +66,7 @@ test("pg-outer-column-initplan classifies exact stale first-row sql.exists outco
       ok: true,
       requests: allowCached,
     }),
-  ).toMatchObject({ known: true, signature: "pg-outer-column-initplan" });
+  ).toMatchObject({ known: false, signature: "pg-outer-column-initplan" });
 
   // The same discrepancy on go-dynamic or sqlite-split must remain fatal.
   for (const engine of ["go-dynamic", "sqlite-split"] as const) {
@@ -132,10 +132,10 @@ test("pg-outer-column-initplan classifies exact stale first-row sql.exists outco
       ok: true,
       requests: partialAllowCached,
     }),
-  ).toMatchObject({ known: true, signature: "pg-outer-column-initplan" });
+  ).toMatchObject({ known: false, signature: "pg-outer-column-initplan" });
 });
 
-test("fixed PostgreSQL parameter-count errors are fatal", () => {
+test("fixed PostgreSQL parameter-count and clause-scope errors are fatal with exact signatures", () => {
   expect(
     assessLevel1Result("postgres-1to1", campaignBundle("level1-9"), [], {
       id: "probe",
@@ -146,9 +146,48 @@ test("fixed PostgreSQL parameter-count errors are fatal", () => {
       },
     }),
   ).toMatchObject({ known: false, signature: "pg-parameter-count" });
+
+  expect(
+    assessLevel1Result("postgres-1to1", campaignBundle("level1-9"), [], {
+      id: "probe-clause",
+      ok: false,
+      error: {
+        code: "EVALUATION_ERROR",
+        message: "sql.exists [clause-scope] Clause goal must use the clause scope",
+      },
+    }),
+  ).toMatchObject({ known: false, signature: "pg-clause-scope" });
 });
 
-test("Level 1 deny-only enumeration can hit the missing fact relation regression", () => {
+test("fixed SQLite bigint-global regressions are fatal with exact signature on sqlite-split", () => {
+  const bundle = JSON.parse(
+    readFileSync(
+      resolve(workspaceRoot, "reproducers/ts-0.3.0-alpha.0/sqlite-bigint-global.json"),
+      "utf8",
+    ),
+  ) as SemanticBundle;
+  const expected = evaluateBundle(bundle);
+  expect(expected[0]!.operations[0]!.result).toMatchObject({ kind: "tuples" });
+  const actual = structuredClone(expected);
+  actual[0]!.operations[0]!.result = { kind: "tuples", tuples: [] };
+
+  expect(
+    assessLevel1Result("sqlite-split", bundle, expected, {
+      id: bundle.seed,
+      ok: true,
+      requests: actual,
+    }),
+  ).toMatchObject({ known: false, signature: "sqlite-bigint-global" });
+  expect(
+    assessLevel1Result("postgres-1to1", bundle, expected, {
+      id: bundle.seed,
+      ok: true,
+      requests: actual,
+    }),
+  ).toMatchObject({ known: false, signature: "result-mismatch" });
+});
+
+test("Level 1 deny-only enumeration missing fact relation regression is fatal with exact signature", () => {
   const bundle = campaignBundle("level1-175");
   const response = {
     id: bundle.seed,
@@ -159,8 +198,11 @@ test("Level 1 deny-only enumeration can hit the missing fact relation regression
     },
   };
   expect(assessLevel1Result("postgres-1to1", bundle, [], response)).toMatchObject({
-    known: true,
+    known: false,
     signature: "pg-missing-relation",
   });
-  expect(assessLevel1Result("go-dynamic", bundle, [], response)).toMatchObject({ known: false });
+  expect(assessLevel1Result("go-dynamic", bundle, [], response)).toMatchObject({
+    known: false,
+    signature: "evaluation_error",
+  });
 });

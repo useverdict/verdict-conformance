@@ -68,7 +68,6 @@ type aotBundleSpec struct {
 type aotResourceSpec struct {
 	EntityType string
 	Actions    []string
-	OpenAction bool
 }
 
 type aotQuerySpec struct {
@@ -156,6 +155,33 @@ func EvaluateAOTBatch(ctx context.Context, dsn string, requests []WorkerRequest,
 	return EvaluateAOTBatchWithDriver(ctx, dsn, requests, modes, AdapterPGX)
 }
 
+// evaluateEmptyAOTBundle returns the results of operations over an empty domain.
+func evaluateEmptyAOTBundle(req WorkerRequest) (WorkerResponse, *WorkerError) {
+	results := make([]RequestResult, 0, len(req.Bundle.Requests))
+	for _, r := range req.Bundle.Requests {
+		result := RequestResult{ID: r.ID, Operations: make([]OperationOutput, 0, len(r.Operations))}
+		for _, op := range r.Operations {
+			var value OperationResult
+			switch op.Kind {
+			case "authorize":
+				value = boolResult(false)
+			case "enumerate", "filter", "sql.exists", "sql.enumerate":
+				value = valuesResult([]GroundValue{})
+			case "query":
+				value = tuplesResult([][]GroundValue{})
+			default:
+				return WorkerResponse{}, &WorkerError{
+					Code:    "EXECUTION_ERROR",
+					Message: fmt.Sprintf("request %s: unknown op kind %q", r.ID, op.Kind),
+				}
+			}
+			result.Operations = append(result.Operations, OperationOutput{ID: op.ID, Result: value})
+		}
+		results = append(results, result)
+	}
+	return WorkerResponse{ID: req.ID, OK: true, Requests: results}, nil
+}
+
 // EvaluateAOTBatchWithDriver compiles and executes N Level 1 or Level 2 SemanticBundles via
 // verdict-gen using either driver "pgx" (pgx/v5) or "stdsql" (database/sql).
 func EvaluateAOTBatchWithDriver(ctx context.Context, dsn string, requests []WorkerRequest, modes []string, driver string) ([]AOTBatchResult, error) {
@@ -185,6 +211,7 @@ func EvaluateAOTBatchWithDriver(ctx context.Context, dsn string, requests []Work
 	}
 
 	preErrors := make(map[int]*WorkerError)
+	emptyResponses := make(map[int]WorkerResponse)
 	var validItems []aotBundleItem
 
 	for i, req := range requests {
@@ -238,6 +265,15 @@ func EvaluateAOTBatchWithDriver(ctx context.Context, dsn string, requests []Work
 			continue
 		}
 		spec := buildAOTBundleSpec(req.Bundle)
+		if len(spec.Resources) == 0 && len(spec.OrderedQueries) == 0 {
+			response, wErr := evaluateEmptyAOTBundle(req)
+			if wErr != nil {
+				preErrors[i] = wErr
+			} else {
+				emptyResponses[i] = response
+			}
+			continue
+		}
 		validItems = append(validItems, aotBundleItem{
 			ReqIndex:     i,
 			Request:      req,
@@ -254,6 +290,8 @@ func EvaluateAOTBatchWithDriver(ctx context.Context, dsn string, requests []Work
 		for i, req := range requests {
 			if wErr, failed := preErrors[i]; failed {
 				resps[i] = WorkerResponse{ID: req.ID, OK: false, Error: wErr}
+			} else if response, ok := emptyResponses[i]; ok {
+				resps[i] = response
 			}
 		}
 		results[mIdx] = AOTBatchResult{Mode: mode, Responses: resps}
@@ -456,47 +494,198 @@ func writeTempModuleFiles(srcModDir, dstDir string) error {
 	return os.WriteFile(filepath.Join(dstDir, "go.sum"), sumBytes, 0o644)
 }
 
+type aotActionSet struct {
+	Literals map[string]bool
+	Open     bool
+}
+
+type aotActionPosition struct {
+	Predicate string
+	Column    int
+}
+
+type aotActionAnalyzer struct {
+	predDecls   map[string]PredicateDecl
+	tableMapped map[string]bool
+	helperRules map[string][]RuleAst
+}
+
+func literalActionSet(val *GroundValue) aotActionSet {
+	if val == nil || val.Kind != "string" {
+		return aotActionSet{}
+	}
+	s, err := val.StringValue()
+	if err != nil {
+		return aotActionSet{}
+	}
+	return aotActionSet{Literals: map[string]bool{s: true}}
+}
+
+func intersectActionSets(a, b aotActionSet) aotActionSet {
+	if a.Open {
+		return b
+	}
+	if b.Open {
+		return a
+	}
+	result := aotActionSet{Literals: make(map[string]bool)}
+	for act := range a.Literals {
+		if b.Literals[act] {
+			result.Literals[act] = true
+		}
+	}
+	return result
+}
+
+func unionActionSets(a, b aotActionSet) aotActionSet {
+	result := aotActionSet{
+		Literals: make(map[string]bool, len(a.Literals)+len(b.Literals)),
+		Open:     a.Open || b.Open,
+	}
+	for act := range a.Literals {
+		result.Literals[act] = true
+	}
+	for act := range b.Literals {
+		result.Literals[act] = true
+	}
+	return result
+}
+
+func (a *aotActionAnalyzer) ruleActionDomain(term RuleTerm, body *ConditionAst, seen map[aotActionPosition]bool) aotActionSet {
+	switch term.Kind {
+	case "const":
+		return literalActionSet(term.Value)
+	case "var":
+		return a.conditionActionDomain(term.Name, body, seen)
+	default:
+		return aotActionSet{Open: true}
+	}
+}
+
+func (a *aotActionAnalyzer) conditionActionDomain(varName string, cond *ConditionAst, seen map[aotActionPosition]bool) aotActionSet {
+	if cond == nil {
+		return aotActionSet{Open: true}
+	}
+	switch cond.Kind {
+	case "and":
+		domain := aotActionSet{Open: true}
+		for i := range cond.Items {
+			domain = intersectActionSets(domain, a.conditionActionDomain(varName, &cond.Items[i], seen))
+		}
+		return domain
+	case "or":
+		if len(cond.Items) == 0 {
+			return aotActionSet{Open: true}
+		}
+		combined := aotActionSet{Literals: make(map[string]bool)}
+		for i := range cond.Items {
+			combined = unionActionSets(combined, a.conditionActionDomain(varName, &cond.Items[i], seen))
+		}
+		return combined
+	case "cmp":
+		if cond.Op == "eq" && cond.Left != nil && cond.Right != nil {
+			for _, pair := range [][2]*RuleTerm{{cond.Left, cond.Right}, {cond.Right, cond.Left}} {
+				if pair[0].Kind == "var" && pair[0].Name == varName && pair[1].Kind == "const" {
+					return literalActionSet(pair[1].Value)
+				}
+			}
+		}
+		return aotActionSet{Open: true}
+	case "atom":
+		domain := aotActionSet{Open: true}
+		for i, arg := range cond.Terms {
+			if arg.Kind == "var" && arg.Name == varName {
+				domain = intersectActionSets(domain, a.relationActionDomain(aotActionPosition{
+					Predicate: cond.Predicate,
+					Column:    i,
+				}, seen))
+			}
+		}
+		return domain
+	case "not":
+		return aotActionSet{Open: true}
+	default:
+		return aotActionSet{Open: true}
+	}
+}
+
+func (a *aotActionAnalyzer) relationActionDomain(pos aotActionPosition, seen map[aotActionPosition]bool) aotActionSet {
+	if seen[pos] {
+		return aotActionSet{Open: true}
+	}
+	seen[pos] = true
+	defer delete(seen, pos)
+
+	rules := a.helperRules[pos.Predicate]
+	pred, hasPred := a.predDecls[pos.Predicate]
+	// Fact predicates, @table-mapped predicates, @context predicates, and empty derived predicates
+	// (synthesized as t_empty_<name> in SynthesizeLevel1/PrepareLevel2) expose non-literal columns.
+	hasOpenSource := !hasPred || pred.Kind == "fact" || pred.AcceptContext || a.tableMapped[pos.Predicate] || len(rules) == 0
+
+	result := aotActionSet{
+		Literals: make(map[string]bool),
+		Open:     hasOpenSource,
+	}
+	for _, rule := range rules {
+		if pos.Column < len(rule.Head.Terms) {
+			result = unionActionSets(result, a.ruleActionDomain(rule.Head.Terms[pos.Column], rule.Body, seen))
+		}
+	}
+	return result
+}
+
 func buildAOTBundleSpec(bundle SemanticBundle) aotBundleSpec {
 	predArgTypes := make(map[string][]string, len(bundle.Declarations.Predicates))
+	predDecls := make(map[string]PredicateDecl, len(bundle.Declarations.Predicates))
 	for _, pred := range bundle.Declarations.Predicates {
 		predArgTypes[pred.Name] = pred.ArgTypes
+		predDecls[pred.Name] = pred
 	}
 	globalTypes := make(map[string]string, len(bundle.Declarations.Globals))
 	for _, gl := range bundle.Declarations.Globals {
 		globalTypes[gl.Name] = gl.TypeName
 	}
-
-	resources := make(map[string]*aotResourceSpec)
-	actionSets := make(map[string]map[string]bool)
-	recordResource := func(entityType string) {
-		if entityType == "" {
-			return
-		}
-		if _, ok := resources[entityType]; !ok {
-			resources[entityType] = &aotResourceSpec{EntityType: entityType}
-			actionSets[entityType] = make(map[string]bool)
-		}
+	entitySet := make(map[string]bool, len(bundle.Declarations.Entities))
+	for _, ent := range bundle.Declarations.Entities {
+		entitySet[ent] = true
 	}
+	tableMapped := make(map[string]bool, len(bundle.Declarations.Tables))
+	for _, tbl := range bundle.Declarations.Tables {
+		tableMapped[tbl.Predicate] = true
+	}
+	helperRules := make(map[string][]RuleAst)
+	for _, rule := range bundle.Rules.Helpers {
+		helperRules[rule.Head.Predicate] = append(helperRules[rule.Head.Predicate], rule)
+	}
+	analyzer := &aotActionAnalyzer{
+		predDecls:   predDecls,
+		tableMapped: tableMapped,
+		helperRules: helperRules,
+	}
+
+	type resourceRuleEntry struct {
+		domain           aotActionSet
+		hasIdentityActor bool
+	}
+	rulesByResource := make(map[string][]resourceRuleEntry)
 
 	authRules := append(slices.Clone(bundle.Rules.Allows), bundle.Rules.Denies...)
 	for _, rule := range authRules {
 		if len(rule.Head.Terms) != 3 {
 			continue
 		}
-		resTerm := rule.Head.Terms[2]
-		resType := inferRuleTermType(resTerm)
+		resType := inferRuleTermType(rule.Head.Terms[2])
 		if resType == "" {
 			continue
 		}
-		recordResource(resType)
-		actTerm := rule.Head.Terms[1]
-		if actTerm.Kind == "const" && actTerm.Value != nil && actTerm.Value.Kind == "string" {
-			if s, err := actTerm.Value.StringValue(); err == nil {
-				actionSets[resType][s] = true
-			}
-		} else {
-			resources[resType].OpenAction = true
-		}
+		domain := analyzer.ruleActionDomain(rule.Head.Terms[1], rule.Body, make(map[aotActionPosition]bool))
+		actorTerm := rule.Head.Terms[0]
+		actorType := inferRuleTermType(actorTerm)
+		hasIdentityActor := entitySet[actorType] || (actorTerm.Kind == "const" && actorTerm.Value != nil && actorTerm.Value.Kind == "identity")
+		rulesByResource[resType] = append(rulesByResource[resType], resourceRuleEntry{
+			domain:           domain,
+			hasIdentityActor: hasIdentityActor,
+		})
 	}
 
 	// Collect all requested actions for open-action resources.
@@ -509,24 +698,54 @@ func buildAOTBundleSpec(bundle SemanticBundle) aotBundleSpec {
 		}
 	}
 
-	finalResources := make(map[string]aotResourceSpec, len(resources))
-	for resType, spec := range resources {
-		set := actionSets[resType]
-		if spec.OpenAction {
-			for act := range reqActions {
-				set[act] = true
+	finalResources := make(map[string]aotResourceSpec, len(rulesByResource))
+	for resType, entries := range rulesByResource {
+		finite := make(map[string]bool)
+		open := false
+		for _, entry := range entries {
+			for act := range entry.domain.Literals {
+				finite[act] = true
+			}
+			if entry.domain.Open {
+				open = true
 			}
 		}
-		if len(set) == 0 {
+		if open {
+			for act := range reqActions {
+				finite[act] = true
+			}
+		}
+		if len(finite) == 0 {
 			continue
 		}
-		actions := make([]string, 0, len(set))
-		for act := range set {
+		hasApplicableActor := false
+		for _, entry := range entries {
+			if !entry.hasIdentityActor {
+				continue
+			}
+			if entry.domain.Open {
+				hasApplicableActor = true
+				break
+			}
+			for act := range finite {
+				if entry.domain.Literals[act] {
+					hasApplicableActor = true
+					break
+				}
+			}
+			if hasApplicableActor {
+				break
+			}
+		}
+		if !hasApplicableActor {
+			continue
+		}
+		actions := make([]string, 0, len(finite))
+		for act := range finite {
 			actions = append(actions, act)
 		}
 		slices.Sort(actions)
-		spec.Actions = actions
-		finalResources[resType] = *spec
+		finalResources[resType] = aotResourceSpec{EntityType: resType, Actions: actions}
 	}
 
 	queryMethods := make(map[string]aotQuerySpec)
