@@ -100,8 +100,8 @@ jobs:
           SEED_PREFIX="${INPUT_SEED_PREFIX:-nightly-$(date -u +%F)}"
           echo "Seed prefix: $SEED_PREFIX"
           pnpm fuzz:triad --seeds 2000 --seed-prefix "${SEED_PREFIX}-triad"
-          pnpm fuzz:level1 --seeds 500 --aot-seeds 25 --seed-prefix "${SEED_PREFIX}-l1"
-          pnpm fuzz:level2 --pg-seeds 500 --sqlite-seeds 250 --aot-seeds 25 --seed-prefix "${SEED_PREFIX}-l2"
+          pnpm fuzz:level1 --seeds 500 --aot-seeds 25 --strict --seed-prefix "${SEED_PREFIX}-l1"
+          pnpm fuzz:level2 --pg-seeds 500 --sqlite-seeds 250 --aot-seeds 25 --strict --seed-prefix "${SEED_PREFIX}-l2"
           pnpm fuzz:negative --seeds 1000 --strict --seed-prefix "${SEED_PREFIX}-neg"
       - name: Upload minimized reproducers
         if: failure()
