@@ -16,9 +16,6 @@ jobs:
   version:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -76,9 +73,16 @@ jobs:
             ].join("\n"),
           );
           EOF
+      - name: Mint Release Bot GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_APP_PRIVATE_KEY }}
       - name: Create or update version PR
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
+          github-token: ${{ steps.app-token.outputs.token }}
           pr-title: ${{ steps.release-metadata.outputs.title }}
           commit-message: ${{ steps.release-metadata.outputs.commit }}
           version-script: pnpm changeset:version
