@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "seed": "level2-sqlite-1",
+  "level": "physical-sql",
+  "capabilities": ["core-deductive", "core-mapped-sqlite", "int64-full"],
+  "declarations": {
+    "entities": ["User", "Document", "Group"],
+    "predicates": [
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      },
+      {
+        "name": "attr",
+        "argTypes": ["Document", "int"],
+        "kind": "fact"
+      },
+      {
+        "name": "link",
+        "argTypes": ["User", "Document"],
+        "kind": "derived"
+      }
+    ],
+    "globals": [
+      {
+        "name": "g_1",
+        "typeName": "int"
+      }
+    ],
+    "tables": [
+      {
+        "predicate": "attr",
+        "tableName": "tbl_attr_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "Document"
+          },
+          {
+            "column": "c1",
+            "termType": "int"
+          }
+        ]
+      }
+    ]
+  },
+  "rules": {
+    "helpers": [
+      {
+        "id": "rh_7",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "attr",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "s0",
+                  "typeName": "int"
+                }
+              ]
+            },
+            {
+              "kind": "cmp",
+              "op": "gte",
+              "left": {
+                "kind": "var",
+                "name": "s0",
+                "typeName": "int"
+              },
+              "right": {
+                "kind": "global",
+                "name": "g_1",
+                "typeName": "int"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "allows": [
+      {
+        "id": "ra_8",
+        "head": {
+          "predicate": "allow",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "delete"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      }
+    ],
+    "denies": []
+  },
+  "renderedPolicyVd": "@database(\"sqlite\")\n\ndeclare $g_1: int;\n\n@table(\"tbl_attr_0\", c0: \"text\", c1: \"integer\") declare attr(Document, int);\n@context declare direct(User, Document);\n\nrh_7: link(u0, d0) if direct(u0, d0) and attr(d0, s0) and s0 >= $g_1;\nra_8: allow(u0, \"delete\", d0) if link(u0, d0);\n",
+  "groundFacts": [],
+  "physicalTables": [
+    {
+      "tableName": "tbl_attr_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "integer",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {
+        "g_1": {
+          "kind": "int",
+          "value": "-42"
+        }
+      },
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "sqle_4",
+          "kind": "sql.exists",
+          "correlated": true,
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "x\"y"
+          },
+          "action": "delete",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "x\"y"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

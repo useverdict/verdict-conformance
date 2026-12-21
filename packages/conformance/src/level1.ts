@@ -129,7 +129,7 @@ export function assessLevel1Result(
       engine === "postgres-1to1" &&
       /sql\.exists.*clause-scope|sql\.exists.*Clause goal must use the clause scope/s.test(message)
     )
-      return { signature: "pg-clause-scope", detail: message, known: true };
+      return { signature: "pg-clause-scope", detail: message, known: false };
     if (
       engine === "postgres-1to1" &&
       /(?:authorize|enumerate|filter|query|sql\.exists|sql\.enumerate).*\[(?:08P01|sql-query-failed)\].*bind message supplies .* parameters.*requires/s.test(
@@ -138,7 +138,7 @@ export function assessLevel1Result(
     )
       return { signature: "pg-parameter-count", detail: message, known: false };
     if (engine === "postgres-1to1" && isMissingRelationRegression(bundle, code, message))
-      return { signature: "pg-missing-relation", detail: message, known: true };
+      return { signature: "pg-missing-relation", detail: message, known: false };
     return {
       signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
       detail: message,
@@ -153,13 +153,13 @@ export function assessLevel1Result(
     engine === "postgres-1to1" &&
     isOuterColumnInitPlanRegression(bundle, expected, response.requests, reference)
   )
-    return { signature: "pg-outer-column-initplan", detail, known: true };
+    return { signature: "pg-outer-column-initplan", detail, known: false };
   if (
     detail &&
     engine === "sqlite-split" &&
     isBigintComparison(bundle, expected, response.requests, reference)
   )
-    return { signature: "sqlite-bigint-global", detail, known: true };
+    return { signature: "sqlite-bigint-global", detail, known: false };
   return { signature: "result-mismatch", detail: detail ?? intra!, known: false };
 }
 

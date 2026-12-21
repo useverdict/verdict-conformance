@@ -7,8 +7,8 @@ allowBuilds:
   esbuild: true
 
 minimumReleaseAgeExclude:
-  - "@useverdict/engine@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0"
-  - "@useverdict/language@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0"
-  - "@useverdict/postgres@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0"
-  - "@useverdict/sqlite@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0"
-  - "@useverdict/verdict@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0"
+  - "@useverdict/engine@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0 || 0.3.1"
+  - "@useverdict/language@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0 || 0.3.1"
+  - "@useverdict/postgres@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0 || 0.3.1"
+  - "@useverdict/sqlite@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0 || 0.3.1"
+  - "@useverdict/verdict@0.3.0-alpha.0 || 0.3.0-alpha.1 || 0.3.0 || 0.3.1"

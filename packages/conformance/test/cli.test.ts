@@ -55,7 +55,25 @@ test("portable campaigns compare multiple workers and replay the packaged fixtur
     run("reproducers", "--suite", "go", "--worker", worker, "--negative-worker", negative)
       .completed,
   ).toBe(2);
-  expect(run("reproducers", "--suite", "ts", "--worker", worker).completed).toBe(1);
+  expect(run("reproducers", "--suite", "ts", "--worker", worker).completed).toBe(7);
+  expect(
+    run(
+      "reproducers",
+      "--suite",
+      "ts",
+      "--worker",
+      "postgres-1to1=" + worker,
+      "--worker",
+      "sqlite-split=" + worker,
+      "--worker",
+      "postgres-mapped=" + worker,
+      "--worker",
+      "sqlite-mapped=" + worker,
+    ).completed,
+  ).toBe(7);
+  expect(run("reproducers", "--suite", "ts", "--worker", "postgres-1to1=" + worker).completed).toBe(
+    3,
+  );
 }, 30000);
 
 test("repeatable AOT commands evaluate both compilation modes", () => {

@@ -94,7 +94,7 @@ export function assessLevel2Result(
     detail &&
     isOuterColumnInitPlanRegression(bundle, expected, response.requests, reference)
   ) {
-    return { signature: "pg-outer-column-initplan", detail, known: true };
+    return { signature: "pg-outer-column-initplan", detail, known: false };
   }
   if (
     engine === "sqlite-mapped" &&
@@ -103,7 +103,7 @@ export function assessLevel2Result(
     return {
       signature: "sqlite-bigint-global",
       detail: detail ?? intra!,
-      known: true,
+      known: false,
     };
   }
   return { signature: "result-mismatch", detail: detail ?? intra!, known: false };
@@ -119,7 +119,7 @@ function classifyLevel2Error(
     if (
       /sql\.exists.*clause-scope|sql\.exists.*Clause goal must use the clause scope/s.test(message)
     ) {
-      return { signature: "pg-clause-scope", detail: message, known: true };
+      return { signature: "pg-clause-scope", detail: message, known: false };
     }
     if (
       /(?:authorize|enumerate|filter|query|sql\.exists|sql\.enumerate).*\[(?:08P01|sql-query-failed)\].*bind message supplies .* parameters.*requires/s.test(
@@ -129,7 +129,7 @@ function classifyLevel2Error(
       return { signature: "pg-parameter-count", detail: message, known: false };
     }
     if (isMissingRelationRegression(bundle, code, message))
-      return { signature: "pg-missing-relation", detail: message, known: true };
+      return { signature: "pg-missing-relation", detail: message, known: false };
     return {
       signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),
       detail: message,
@@ -138,7 +138,7 @@ function classifyLevel2Error(
   }
   if (engine === "sqlite-mapped") {
     if (message.includes("unsupported-subquery-comparison")) {
-      return { signature: "sqlite-subquery-comparison", detail: message, known: true };
+      return { signature: "sqlite-subquery-comparison", detail: message, known: false };
     }
     return {
       signature: code.toLowerCase().replace(/[^a-z0-9_-]/g, "-"),

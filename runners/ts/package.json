@@ -15,13 +15,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@useverdict/engine": "0.3.0",
-    "@useverdict/language": "0.3.0",
+    "@useverdict/engine": "0.3.1",
+    "@useverdict/language": "0.3.1",
     "@useverdict/oracle": "workspace:*",
-    "@useverdict/postgres": "0.3.0",
-    "@useverdict/sqlite": "0.3.0",
+    "@useverdict/postgres": "0.3.1",
+    "@useverdict/sqlite": "0.3.1",
     "@useverdict/values": "0.1.0",
-    "@useverdict/verdict": "0.3.0",
+    "@useverdict/verdict": "0.3.1",
     "pg": "^8.16.3"
   },
   "devDependencies": {

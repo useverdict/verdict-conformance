@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "seed": "level1-24",
+  "level": "deductive",
+  "capabilities": ["core-deductive", "sql-inline", "correlated", "int64-full"],
+  "declarations": {
+    "entities": ["User", "Document"],
+    "predicates": [
+      {
+        "name": "edge",
+        "argTypes": ["User", "User"],
+        "kind": "fact"
+      },
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      },
+      {
+        "name": "reach",
+        "argTypes": ["User", "User"],
+        "kind": "derived"
+      },
+      {
+        "name": "link",
+        "argTypes": ["User", "Document"],
+        "kind": "derived"
+      }
+    ],
+    "globals": [],
+    "tables": []
+  },
+  "rules": {
+    "helpers": [
+      {
+        "id": "rh_1",
+        "head": {
+          "predicate": "reach",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "u2",
+              "typeName": "User"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "reach",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "u1",
+                  "typeName": "User"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "edge",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u1",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "u2",
+                  "typeName": "User"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "rh_7",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "direct",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      }
+    ],
+    "allows": [
+      {
+        "id": "ra_8",
+        "head": {
+          "predicate": "allow",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "write"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      }
+    ],
+    "denies": [
+      {
+        "id": "rd_11",
+        "head": {
+          "predicate": "deny",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "write"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "or",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "and",
+              "items": [
+                {
+                  "kind": "atom",
+                  "predicate": "reach",
+                  "terms": [
+                    {
+                      "kind": "var",
+                      "name": "u0",
+                      "typeName": "User"
+                    },
+                    {
+                      "kind": "var",
+                      "name": "u1",
+                      "typeName": "User"
+                    }
+                  ]
+                },
+                {
+                  "kind": "atom",
+                  "predicate": "direct",
+                  "terms": [
+                    {
+                      "kind": "var",
+                      "name": "u1",
+                      "typeName": "User"
+                    },
+                    {
+                      "kind": "var",
+                      "name": "d0",
+                      "typeName": "Document"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "renderedPolicyVd": "declare edge(User, User);\ndeclare direct(User, Document);\n\nrh_1: reach(u0, u2) if reach(u0, u1) and edge(u1, u2);\nrh_7: link(u0, d0) if direct(u0, d0);\nra_8: allow(u0, \"write\", d0) if link(u0, d0);\nrd_11: deny(u0, \"write\", d0) if direct(u0, d0) or reach(u0, u1) and direct(u1, d0);\n",
+  "groundFacts": [],
+  "physicalTables": [],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "sqle_4",
+          "kind": "sql.exists",
+          "correlated": false,
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "same"
+          },
+          "action": "write",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "same"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,360 @@
+{
+  "version": 1,
+  "seed": "level2-pg-46",
+  "level": "physical-sql",
+  "capabilities": [
+    "core-deductive",
+    "core-mapped-pg",
+    "aot-specialized",
+    "aot-shared",
+    "correlated",
+    "int64-full"
+  ],
+  "declarations": {
+    "entities": ["User", "Document"],
+    "predicates": [
+      {
+        "name": "direct",
+        "argTypes": ["User", "Document"],
+        "kind": "fact",
+        "acceptContext": true
+      },
+      {
+        "name": "attr",
+        "argTypes": ["Document", "int"],
+        "kind": "fact"
+      },
+      {
+        "name": "parent",
+        "argTypes": ["Document", "Document"],
+        "kind": "fact"
+      },
+      {
+        "name": "link",
+        "argTypes": ["User", "Document"],
+        "kind": "derived"
+      }
+    ],
+    "globals": [],
+    "tables": [
+      {
+        "predicate": "direct",
+        "tableName": "tbl_direct_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "User"
+          },
+          {
+            "column": "c1",
+            "termType": "Document"
+          }
+        ]
+      },
+      {
+        "predicate": "attr",
+        "tableName": "tbl_attr_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "Document"
+          },
+          {
+            "column": "c1",
+            "termType": "int"
+          }
+        ]
+      },
+      {
+        "predicate": "parent",
+        "tableName": "tbl_parent_0",
+        "columns": [
+          {
+            "column": "c0",
+            "termType": "Document"
+          },
+          {
+            "column": "c1",
+            "termType": "Document"
+          }
+        ]
+      }
+    ]
+  },
+  "rules": {
+    "helpers": [
+      {
+        "id": "rh_5",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d1",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "parent",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "d1",
+                  "typeName": "Document"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "rh_6",
+        "head": {
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "and",
+          "items": [
+            {
+              "kind": "atom",
+              "predicate": "direct",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "u0",
+                  "typeName": "User"
+                },
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                }
+              ]
+            },
+            {
+              "kind": "atom",
+              "predicate": "attr",
+              "terms": [
+                {
+                  "kind": "var",
+                  "name": "d0",
+                  "typeName": "Document"
+                },
+                {
+                  "kind": "var",
+                  "name": "s0",
+                  "typeName": "int"
+                }
+              ]
+            },
+            {
+              "kind": "cmp",
+              "op": "lt",
+              "left": {
+                "kind": "var",
+                "name": "s0",
+                "typeName": "int"
+              },
+              "right": {
+                "kind": "const",
+                "value": {
+                  "kind": "int",
+                  "value": "-9007199254740992"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "allows": [],
+    "denies": [
+      {
+        "id": "rd_11",
+        "head": {
+          "predicate": "deny",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "const",
+              "value": {
+                "kind": "string",
+                "value": "write"
+              }
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        },
+        "body": {
+          "kind": "atom",
+          "predicate": "link",
+          "terms": [
+            {
+              "kind": "var",
+              "name": "u0",
+              "typeName": "User"
+            },
+            {
+              "kind": "var",
+              "name": "d0",
+              "typeName": "Document"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "renderedPolicyVd": "@database(\"postgres\")\n\n@table(\"tbl_direct_0\", c0: \"varchar\", c1: \"uuid\") declare direct(User, Document);\n@table(\"tbl_attr_0\", c0: \"text\", c1: \"timestamptz:s\") declare attr(Document, int);\n@table(\"tbl_parent_0\", c0: \"uuid\", c1: \"text\") declare parent(Document, Document);\n@context declare direct(User, Document);\n\nrh_5: link(u0, d1) if direct(u0, d0) and parent(d0, d1);\nrh_6: link(u0, d0) if direct(u0, d0) and attr(d0, s0) and s0 < -9007199254740992;\nrd_11: deny(u0, \"write\", d0) if link(u0, d0);\n",
+  "groundFacts": [],
+  "physicalTables": [
+    {
+      "tableName": "tbl_direct_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "timestamptz:s",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "tbl_attr_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "timestamptz:s",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "timestamptz:s",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "tbl_parent_0",
+      "columns": [
+        {
+          "name": "c0",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "c1",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "f_flag",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "sqlType": "timestamptz:s",
+          "nullable": true
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "requests": [
+    {
+      "id": "req_0",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "enum_2",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000001"
+          },
+          "action": "write",
+          "resourceType": "Document"
+        }
+      ]
+    }
+  ]
+}
