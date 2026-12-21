@@ -1,0 +1,583 @@
+name: Update SDK Conformance Runners
+
+on:
+  repository_dispatch:
+    types: [sdk-released]
+  workflow_dispatch:
+    inputs:
+      sdk:
+        type: choice
+        default: both
+        options:
+          - both
+          - ts
+          - go
+        required: true
+      go_version:
+        type: string
+        required: false
+        description: "Optional stable Go tag (e.g. v0.3.1); defaults to Go proxy @latest"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-sdk-runners
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump audited SDK runners
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Mint Conformance Bump GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CONFORMANCE_BUMP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CONFORMANCE_BUMP_APP_PRIVATE_KEY }}
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: runners/go/go.mod
+          cache-dependency-path: runners/go/go.sum
+      - name: Update runner dependencies and open auto-merge PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SDK: ${{ github.event.client_payload.sdk }}
+          DISPATCH_GO_VERSION: ${{ github.event.client_payload.version }}
+          INPUT_SDK: ${{ inputs.sdk }}
+          INPUT_GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { existsSync, readFileSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const BRANCH = "chore/bump-sdk-runners";
+          const STABLE_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          const STABLE_GO_VER_RE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          const GO_MOD_VER_RE = /^\s*useverdict\.dev\/go\/verdict\s+(v[^\s]+)/m;
+
+          const repo = process.env.GITHUB_REPOSITORY;
+          if (!repo) {
+            throw new Error("GITHUB_REPOSITORY is required.");
+          }
+
+          const eventName = process.env.EVENT_NAME;
+          const requestedSdk =
+            (eventName === "repository_dispatch"
+              ? process.env.DISPATCH_SDK
+              : process.env.INPUT_SDK
+            )?.trim() || "both";
+          if (!["ts", "go", "both"].includes(requestedSdk)) {
+            throw new Error(`Invalid sdk value: ${requestedSdk}`);
+          }
+
+          const run = (cmd, args, options = {}) =>
+            execFileSync(cmd, args, { encoding: "utf8", ...options });
+
+          const runInherit = (cmd, args, options = {}) => {
+            execFileSync(cmd, args, { stdio: "inherit", ...options });
+          };
+
+          const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+          const ensureMinimumReleaseAgeExclude = (workspaceYaml, pkgName, version) => {
+            const existingRe = new RegExp(
+              `^(\\s*-\\s*")${escapeRegex(pkgName)}@([^"]+)(".*)$`,
+              "m",
+            );
+            const match = workspaceYaml.match(existingRe);
+            if (match) {
+              const disjuncts = match[2].split("||").map((part) => part.trim());
+              if (disjuncts.includes(version)) {
+                return workspaceYaml;
+              }
+              return workspaceYaml.replace(
+                existingRe,
+                `${match[1]}${pkgName}@${match[2]} || ${version}${match[3]}`,
+              );
+            }
+
+            const lines = workspaceYaml.split(/\r?\n/);
+            const headerIdx = lines.findIndex((line) => /^minimumReleaseAgeExclude:\s*$/.test(line));
+            const newEntry = `  - "${pkgName}@${version}"`;
+            if (headerIdx === -1) {
+              const trimmed = workspaceYaml.trimEnd();
+              return `${trimmed}\n\nminimumReleaseAgeExclude:\n${newEntry}\n`;
+            }
+
+            let insertIdx = headerIdx + 1;
+            while (insertIdx < lines.length && /^\s+-\s+/.test(lines[insertIdx])) {
+              insertIdx += 1;
+            }
+            lines.splice(insertIdx, 0, newEntry);
+            return lines.join("\n");
+          };
+
+          const readGoModVersion = (content) => content.match(GO_MOD_VER_RE)?.[1] ?? null;
+
+          const compareSemver = (a, b) => {
+            const parse = (value) =>
+              String(value)
+                .trim()
+                .replace(/^v/, "")
+                .split(".")
+                .map((part) => Number.parseInt(part, 10));
+            const [aMajor = 0, aMinor = 0, aPatch = 0] = parse(a);
+            const [bMajor = 0, bMinor = 0, bPatch = 0] = parse(b);
+            if (aMajor !== bMajor) return aMajor - bMajor;
+            if (aMinor !== bMinor) return aMinor - bMinor;
+            return aPatch - bPatch;
+          };
+
+          const openPrs = JSON.parse(
+            run("gh", [
+              "pr",
+              "list",
+              "--repo",
+              repo,
+              "--state",
+              "open",
+              "--head",
+              BRANCH,
+              "--base",
+              "main",
+              "--json",
+              "number",
+            ]),
+          );
+          const existingPrNumber = openPrs[0]?.number ?? null;
+
+          const mainSha = run("git", ["rev-parse", "origin/main"]).trim();
+          let effectiveSdk = requestedSdk;
+          let existingHeadSha = null;
+
+          if (existingPrNumber !== null) {
+            runInherit("git", ["fetch", "--no-tags", "origin", `refs/heads/${BRANCH}`]);
+            existingHeadSha = run("git", ["rev-parse", "FETCH_HEAD"]).trim();
+            runInherit("git", ["checkout", "-B", BRANCH, "FETCH_HEAD"]);
+            try {
+              runInherit("git", [
+                "-c",
+                "user.name=github-actions[bot]",
+                "-c",
+                "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                "rebase",
+                "origin/main",
+              ]);
+            } catch {
+              console.log("Rebase onto origin/main conflicted; resetting branch and re-resolving both SDKs.");
+              try {
+                runInherit("git", ["rebase", "--abort"]);
+              } catch {
+                // Ignore if rebase already exited cleanly without leaving state.
+              }
+              runInherit("git", ["checkout", "-B", BRANCH, "origin/main"]);
+              effectiveSdk = "both";
+            }
+          } else {
+            runInherit("git", ["checkout", "-B", BRANCH, "origin/main"]);
+          }
+
+          if (effectiveSdk === "ts" || effectiveSdk === "both") {
+            const manifestPath = "runners/ts/package.json";
+            const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+            let workspaceYaml = readFileSync("pnpm-workspace.yaml", "utf8");
+            let tsUpdated = false;
+
+            for (const [pkgName, currentVer] of Object.entries(manifest.dependencies ?? {})) {
+              if (!pkgName.startsWith("@useverdict/") || String(currentVer).startsWith("workspace:")) {
+                continue;
+              }
+              const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(pkgName)}/latest`);
+              if (!res.ok) {
+                throw new Error(`Failed to fetch npm latest for ${pkgName}: HTTP ${res.status}`);
+              }
+              const data = await res.json();
+              const latest = String(data.version ?? "").trim();
+              if (!STABLE_SEMVER_RE.test(latest)) {
+                console.log(`Skipping non-stable npm version for ${pkgName}: ${latest}`);
+                continue;
+              }
+              if (!currentVer || compareSemver(latest, currentVer) > 0) {
+                manifest.dependencies[pkgName] = latest;
+                workspaceYaml = ensureMinimumReleaseAgeExclude(workspaceYaml, pkgName, latest);
+                tsUpdated = true;
+              } else {
+                console.log(
+                  `Skipping non-newer version for ${pkgName}: latest ${latest}, current ${currentVer}`,
+                );
+              }
+            }
+
+            if (tsUpdated) {
+              writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+              writeFileSync("pnpm-workspace.yaml", workspaceYaml);
+              runInherit("pnpm", ["install", "--no-frozen-lockfile"]);
+            }
+          }
+
+          if (effectiveSdk === "go" || effectiveSdk === "both") {
+            let rawGoVer = (
+              eventName === "repository_dispatch"
+                ? process.env.DISPATCH_GO_VERSION
+                : process.env.INPUT_GO_VERSION
+            )?.trim();
+            if (!rawGoVer) {
+              const res = await fetch("https://proxy.golang.org/useverdict.dev/go/verdict/@latest");
+              if (!res.ok) {
+                throw new Error(`Failed to fetch latest Go module version: HTTP ${res.status}`);
+              }
+              const data = await res.json();
+              rawGoVer = String(data.Version ?? "").trim();
+            }
+
+            if (!STABLE_GO_VER_RE.test(rawGoVer)) {
+              console.log(`Skipping non-stable Go module version: ${rawGoVer}`);
+            } else {
+              const currentGoVer = readGoModVersion(readFileSync("runners/go/go.mod", "utf8"));
+              if (!currentGoVer || compareSemver(rawGoVer, currentGoVer) > 0) {
+                runInherit("go", ["get", `useverdict.dev/go/verdict@${rawGoVer}`], {
+                  cwd: "runners/go",
+                });
+                runInherit("go", ["mod", "tidy"], { cwd: "runners/go" });
+                runInherit("go", ["build", "-o", "./bin/verdict-go-worker", "."], {
+                  cwd: "runners/go",
+                  env: { ...process.env, CGO_ENABLED: "0" },
+                });
+              } else {
+                console.log(
+                  `Skipping non-newer version for useverdict.dev/go/verdict: candidate ${rawGoVer}, current ${currentGoVer}`,
+                );
+              }
+            }
+          }
+
+          const isMatchingOpenPr = () => {
+            if (existingHeadSha === null) return false;
+            let existingParentSha;
+            try {
+              existingParentSha = run("git", ["rev-parse", `${existingHeadSha}^`]).trim();
+            } catch {
+              return false;
+            }
+            if (existingParentSha !== mainSha) return false;
+            try {
+              run("git", ["diff", "--quiet", existingHeadSha]);
+              return true;
+            } catch {
+              return false;
+            }
+          };
+
+          const workingTreeDirty = run("git", ["status", "--porcelain"]).trim().length > 0;
+          const diffFromMain = run("git", ["diff", "--name-only", "origin/main"]).trim().length > 0;
+          if (!workingTreeDirty && !diffFromMain) {
+            console.log("Audited SDK runners already match latest stable releases.");
+            process.exit(0);
+          }
+          if (!workingTreeDirty && isMatchingOpenPr()) {
+            console.log("Open bump PR already reflects latest stable SDK releases on current main.");
+            process.exit(0);
+          }
+
+          if (!existsSync("node_modules/.bin/oxfmt")) {
+            runInherit("pnpm", ["install", "--frozen-lockfile"]);
+          }
+          runInherit("pnpm", ["format"]);
+          const hasUntracked =
+            run("git", ["ls-files", "--others", "--exclude-standard"]).trim().length > 0;
+          if (!hasUntracked && isMatchingOpenPr()) {
+            console.log("Open bump PR already reflects latest stable SDK releases on current main.");
+            process.exit(0);
+          }
+          runInherit("pnpm", ["format:check"]);
+          runInherit("pnpm", ["lint"]);
+          runInherit("pnpm", ["check:invariants"]);
+
+          const nameStatusRaw = run("git", ["diff", "--name-status", "origin/main"]).trim();
+          const additions = [];
+          const deletions = [];
+
+          for (const line of nameStatusRaw ? nameStatusRaw.split(/\r?\n/) : []) {
+            const parts = line.split("\t");
+            const status = parts[0];
+            if (status.startsWith("R") || status.startsWith("C")) {
+              const oldPath = parts[1];
+              const newPath = parts[2];
+              if (status.startsWith("R")) {
+                deletions.push({ path: oldPath });
+              }
+              additions.push({
+                path: newPath,
+                contents: readFileSync(newPath).toString("base64"),
+              });
+            } else if (status === "D") {
+              deletions.push({ path: parts[1] });
+            } else {
+              const filePath = parts[1];
+              additions.push({
+                path: filePath,
+                contents: readFileSync(filePath).toString("base64"),
+              });
+            }
+          }
+
+          if (additions.length === 0 && deletions.length === 0) {
+            console.log("Audited SDK runners already match latest stable releases.");
+            process.exit(0);
+          }
+
+          const changedPaths = new Set([
+            ...additions.map((item) => item.path),
+            ...deletions.map((item) => item.path),
+          ]);
+          const tsChanged = [
+            "runners/ts/package.json",
+            "pnpm-lock.yaml",
+            "pnpm-workspace.yaml",
+          ].some((filePath) => changedPaths.has(filePath));
+          const goChanged = ["runners/go/go.mod", "runners/go/go.sum"].some((filePath) =>
+            changedPaths.has(filePath),
+          );
+
+          const baseTsManifest = JSON.parse(run("git", ["show", "origin/main:runners/ts/package.json"]));
+          const nextTsManifest = JSON.parse(readFileSync("runners/ts/package.json", "utf8"));
+          const tsVer = nextTsManifest.dependencies?.["@useverdict/verdict"] ?? "latest";
+          const tsChanges = Object.entries(nextTsManifest.dependencies ?? {})
+            .filter(
+              ([pkgName, nextVer]) =>
+                pkgName.startsWith("@useverdict/") &&
+                !String(nextVer).startsWith("workspace:") &&
+                baseTsManifest.dependencies?.[pkgName] !== nextVer,
+            )
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([pkgName, nextVer]) => {
+              const prevVer = baseTsManifest.dependencies?.[pkgName];
+              return prevVer
+                ? `- \`${pkgName}\`: \`${prevVer}\` -> \`${nextVer}\``
+                : `- \`${pkgName}\`: \`${nextVer}\``;
+            });
+
+          const baseGoVer = readGoModVersion(run("git", ["show", "origin/main:runners/go/go.mod"]));
+          const goVer = readGoModVersion(readFileSync("runners/go/go.mod", "utf8")) ?? "latest";
+
+          let title;
+          let summaryLine;
+          if (tsChanged && goChanged) {
+            title = `Upgrade audited TypeScript (${tsVer}) and Go (${goVer}) SDK runners`;
+            summaryLine = `Upgrades the audited TypeScript (\`${tsVer}\`) and Go (\`${goVer}\`) SDK conformance runners to the latest stable releases.`;
+          } else if (tsChanged) {
+            title = `Upgrade audited TypeScript SDK runner to ${tsVer}`;
+            summaryLine = `Upgrades the audited TypeScript SDK conformance runner to \`${tsVer}\`.`;
+          } else if (goChanged) {
+            title = `Upgrade audited Go SDK runner to ${goVer}`;
+            summaryLine = `Upgrades the audited Go SDK conformance runner to \`${goVer}\`.`;
+          } else {
+            title = "Upgrade audited SDK runners";
+            summaryLine = "Upgrades audited SDK conformance runner dependencies to the latest stable releases.";
+          }
+
+          const bodyLines = [summaryLine, ""];
+          if (tsChanged && tsChanges.length > 0) {
+            bodyLines.push(...tsChanges);
+          }
+          if (goChanged) {
+            bodyLines.push(
+              baseGoVer && baseGoVer !== goVer
+                ? `- \`useverdict.dev/go/verdict\`: \`${baseGoVer}\` -> \`${goVer}\``
+                : `- \`useverdict.dev/go/verdict\`: \`${goVer}\``,
+            );
+          }
+
+          const bodyFile = join(process.env.RUNNER_TEMP ?? "/tmp", "bump-sdk-runners-pr-body.md");
+          writeFileSync(bodyFile, `${bodyLines.join("\n").trim()}\n`);
+
+          const tmpBranch = `${BRANCH}-tmp-${process.env.GITHUB_RUN_ID || Date.now()}-${process.env.GITHUB_RUN_ATTEMPT || "1"}`;
+          let commitOid;
+          try {
+            try {
+              runInherit("gh", [
+                "api",
+                "-X",
+                "POST",
+                `repos/${repo}/git/refs`,
+                "-f",
+                `ref=refs/heads/${tmpBranch}`,
+                "-f",
+                `sha=${mainSha}`,
+                "--silent",
+              ]);
+            } catch {
+              runInherit("gh", [
+                "api",
+                "-X",
+                "PATCH",
+                `repos/${repo}/git/refs/heads/${tmpBranch}`,
+                "-f",
+                `sha=${mainSha}`,
+                "-F",
+                "force=true",
+                "--silent",
+              ]);
+            }
+
+            const fileChanges = { additions };
+            if (deletions.length > 0) {
+              fileChanges.deletions = deletions;
+            }
+
+            const graphqlPayload = {
+              query: `mutation CreateCommitOnBranch($input: CreateCommitOnBranchInput!) {
+                createCommitOnBranch(input: $input) {
+                  commit {
+                    oid
+                  }
+                }
+              }`,
+              variables: {
+                input: {
+                  branch: {
+                    repositoryNameWithOwner: repo,
+                    branchName: tmpBranch,
+                  },
+                  expectedHeadOid: mainSha,
+                  message: {
+                    headline: title,
+                  },
+                  fileChanges,
+                },
+              },
+            };
+
+            const graphqlResult = JSON.parse(
+              run("gh", ["api", "graphql", "--input", "-"], {
+                input: JSON.stringify(graphqlPayload),
+              }),
+            );
+            if (graphqlResult.errors?.length) {
+              throw new Error(`createCommitOnBranch failed: ${JSON.stringify(graphqlResult.errors)}`);
+            }
+            commitOid = graphqlResult.data?.createCommitOnBranch?.commit?.oid;
+            if (!commitOid) {
+              throw new Error(`createCommitOnBranch returned no commit OID: ${JSON.stringify(graphqlResult)}`);
+            }
+
+            try {
+              runInherit("gh", [
+                "api",
+                "-X",
+                "PATCH",
+                `repos/${repo}/git/refs/heads/${BRANCH}`,
+                "-f",
+                `sha=${commitOid}`,
+                "-F",
+                "force=true",
+                "--silent",
+              ]);
+            } catch {
+              runInherit("gh", [
+                "api",
+                "-X",
+                "POST",
+                `repos/${repo}/git/refs`,
+                "-f",
+                `ref=refs/heads/${BRANCH}`,
+                "-f",
+                `sha=${commitOid}`,
+                "--silent",
+              ]);
+            }
+            console.log(`Created signed commit ${commitOid} on ${BRANCH}.`);
+          } finally {
+            try {
+              runInherit("gh", [
+                "api",
+                "-X",
+                "DELETE",
+                `repos/${repo}/git/refs/heads/${tmpBranch}`,
+                "--silent",
+              ]);
+            } catch {
+              // Ignore cleanup errors if the temporary ref was not created.
+            }
+          }
+
+          let prNumber = existingPrNumber;
+          if (prNumber !== null) {
+            runInherit("gh", [
+              "pr",
+              "edit",
+              String(prNumber),
+              "--repo",
+              repo,
+              "--title",
+              title,
+              "--body-file",
+              bodyFile,
+            ]);
+          } else {
+            runInherit("gh", [
+              "pr",
+              "create",
+              "--repo",
+              repo,
+              "--base",
+              "main",
+              "--head",
+              BRANCH,
+              "--title",
+              title,
+              "--body-file",
+              bodyFile,
+            ]);
+            const createdPrs = JSON.parse(
+              run("gh", [
+                "pr",
+                "list",
+                "--repo",
+                repo,
+                "--state",
+                "open",
+                "--head",
+                BRANCH,
+                "--base",
+                "main",
+                "--json",
+                "number",
+              ]),
+            );
+            prNumber = createdPrs[0]?.number ?? null;
+            if (prNumber === null) {
+              throw new Error(`Failed to resolve created PR number for ${BRANCH}.`);
+            }
+          }
+
+          runInherit("gh", [
+            "pr",
+            "merge",
+            String(prNumber),
+            "--repo",
+            repo,
+            "--auto",
+            "--squash",
+            "--delete-branch",
+          ]);
+          EOF
