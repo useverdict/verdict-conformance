@@ -27,6 +27,8 @@ export type GeneratorOptions = {
   allowMutualRecursion?: boolean;
   /** Enable zero-argument fact predicates (default: true). */
   allowNullaryPredicates?: boolean;
+  /** Allow `@context` fact declarations (default: true for Level 1, ~50% per-seed draw for Level 2). */
+  allowContext?: boolean;
   /** Target minimum rule/row counts for stress or shrinker fixtures. */
   sizeProfile?: "compact" | "large";
   /** Force the physical SQL dialect for Level 2 bundles (default: per-seed draw). */
@@ -191,12 +193,18 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
     mappedTimestamptzUnit,
   );
   const globals = buildGlobals(rng, pool);
+  const allowContext =
+    options.allowContext ??
+    (options.level === "physical-sql"
+      ? new Prng(`context:${options.level}:${options.seed}`).bool(0.5)
+      : true);
   const predicates = buildPredicates(
     rng,
     pool,
     options.level,
     large,
     options.allowNullaryPredicates !== false,
+    allowContext,
   );
 
   const ruleCounter = { value: 0 };
@@ -435,6 +443,7 @@ function buildPredicates(
   level: "deductive" | "physical-sql",
   large: boolean,
   allowNullaryPredicates: boolean,
+  allowContext: boolean,
 ): PredicateInfo[] {
   const preds: PredicateInfo[] = [
     // Primary graph relation for linear/mutual/cross-SCC recursion and self-joins.
@@ -444,7 +453,7 @@ function buildPredicates(
       name: "direct",
       argTypes: [pool.actorType, pool.resourceType],
       kind: "fact",
-      acceptContext: true,
+      ...(allowContext ? { acceptContext: true } : {}),
       stratum: 0,
     },
     // Blocking relation for stratified negation and wildcard negation.
@@ -452,7 +461,7 @@ function buildPredicates(
       name: "blocked",
       argTypes: [pool.actorType, pool.resourceType],
       kind: "fact",
-      acceptContext: rng.bool(0.5),
+      acceptContext: rng.bool(0.5) && allowContext,
       stratum: 0,
     },
     // Scalar-carrying fact for comparisons (int64, timestamptz, string, bool).
@@ -492,7 +501,7 @@ function buildPredicates(
       name: "gate",
       argTypes: [],
       kind: "fact",
-      acceptContext: rng.bool(0.5),
+      acceptContext: rng.bool(0.5) && allowContext,
       stratum: 0,
     });
   }

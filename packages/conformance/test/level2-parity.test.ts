@@ -189,6 +189,75 @@ test("default Level 2 generation is unchanged by the SDK profile", () => {
   }
 });
 
+test("Level 2 samples @context declarations while Level 1 and allowContext overrides are respected", () => {
+  let pureTableBacked = 0;
+  let withContext = 0;
+
+  for (let i = 0; i < 80; i++) {
+    const bundle = generateBundle({
+      seed: `l2-context-sample-${i}`,
+      level: "physical-sql",
+      dialect: "pg",
+      mappedTimestamptzInt: true,
+    });
+    const contextPreds = bundle.declarations.predicates.filter((p) => p.acceptContext);
+    if (contextPreds.length === 0) {
+      pureTableBacked++;
+      expect(bundle.renderedPolicyVd).not.toContain("@context");
+      for (const req of bundle.requests) {
+        expect(req.contextFacts).toEqual([]);
+      }
+    } else {
+      withContext++;
+      const direct = bundle.declarations.predicates.find((p) => p.name === "direct");
+      expect(direct?.acceptContext).toBe(true);
+      expect(bundle.renderedPolicyVd).toContain("@context");
+    }
+  }
+
+  expect(pureTableBacked).toBeGreaterThan(15);
+  expect(withContext).toBeGreaterThan(15);
+
+  for (let i = 0; i < 20; i++) {
+    const l1Default = generateBundle({ seed: `l1-context-${i}`, level: "deductive" });
+    expect(l1Default.declarations.predicates.find((p) => p.name === "direct")?.acceptContext).toBe(
+      true,
+    );
+
+    const l1Disabled = generateBundle({
+      seed: `l1-no-context-${i}`,
+      level: "deductive",
+      allowContext: false,
+    });
+    expect(l1Disabled.declarations.predicates.some((p) => p.acceptContext)).toBe(false);
+    expect(l1Disabled.renderedPolicyVd).not.toContain("@context");
+    for (const req of l1Disabled.requests) {
+      expect(req.contextFacts).toEqual([]);
+    }
+
+    const l2Disabled = generateBundle({
+      seed: `l2-no-context-${i}`,
+      level: "physical-sql",
+      allowContext: false,
+    });
+    expect(l2Disabled.declarations.predicates.some((p) => p.acceptContext)).toBe(false);
+    expect(l2Disabled.renderedPolicyVd).not.toContain("@context");
+    for (const req of l2Disabled.requests) {
+      expect(req.contextFacts).toEqual([]);
+    }
+
+    const l2Enabled = generateBundle({
+      seed: `l2-with-context-${i}`,
+      level: "physical-sql",
+      allowContext: true,
+    });
+    expect(l2Enabled.declarations.predicates.find((p) => p.name === "direct")?.acceptContext).toBe(
+      true,
+    );
+    expect(l2Enabled.renderedPolicyVd).toContain("@context");
+  }
+});
+
 test("operation-level unsupported preserves supported SQL comparisons and oracle totality", () => {
   const bundle = campaignLevel2Bundle("inline-unsupported", "pg");
   const expected = evaluateBundle(bundle);

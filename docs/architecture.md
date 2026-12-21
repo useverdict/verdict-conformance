@@ -46,7 +46,7 @@ The Level 1 campaign isolates the core logic compiler without nullable physical-
 
 The Level 2 campaign exercises the boundary between Verdict's deductive logic and three-valued physical SQL:
 
-- Builds multi-`@table` unions, `@table` + `@context` unions, `@where(...)` filters (`== null`, `!= null`, comparisons, `and`/`or`), `NULL` cells in nullable columns, duplicate physical rows, mixed `uuid`/`text`/`varchar` storage for the same entity type, `timestamptz` columns, and signed 64-bit integer extremes.
+- Builds multi-`@table` unions, a roughly 50/50 mix of pure table-backed seeds and `@table` + `@context` unions (preserving both static SQL inlining and `@context` union/rejection coverage), `@where(...)` filters (`== null`, `!= null`, comparisons, `and`/`or`), `NULL` cells in nullable columns, duplicate physical rows, mixed `uuid`/`text`/`varchar` storage for the same entity type, `timestamptz` columns, and signed 64-bit integer extremes.
 - Executes each generated schema through Go (`pgx`, `database/sql`, `verdict-gen` `specialized` and `shared` AOT modes, and `sqlgen.InlineSQL`) and TypeScript (`@useverdict/postgres` mapped and `@useverdict/sqlite` mapped), comparing the database results against Lean.
 
 ### Negative fuzzing (`pnpm fuzz:negative`)
