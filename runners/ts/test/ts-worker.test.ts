@@ -474,14 +474,15 @@ describe("verdict-conformance-ts-worker", () => {
 
   it("matches @useverdict/oracle across generated Level 2 bundles on postgres-mapped and sqlite-mapped", async () => {
     // Seeds from the l2-probe-* scan that hit genuine upstream 0.3.0 bugs:
-    // - postgres-mapped: l2-probe-79 (client.sql.isAuthorized clause-scope crash)
+    // - postgres-mapped: l2-probe-48 (correlated sql.exists InitPlan caching, pg-outer-column-initplan)
+    //   and l2-probe-79 (client.sql.isAuthorized clause-scope crash)
     // - sqlite-mapped: seeds with ordered scalar comparisons in sql.exists
     //   (EngineError [unsupported-subquery-comparison])
     const pgBundles = collectEligibleLevel2Bundles(
       "postgres-mapped",
       20,
       "l2-probe",
-      new Set(["l2-probe-79"]),
+      new Set(["l2-probe-48", "l2-probe-79"]),
     );
     expect(pgBundles).toHaveLength(20);
     expect(pgBundles.some((b) => b.capabilities.includes("int64-full"))).toBe(true);
@@ -533,15 +534,16 @@ describe("verdict-conformance-ts-worker", () => {
     }
 
     // Exercise clean Level 2 sqlite-mapped seeds (including real sql.exists & sql.enumerate execution)
+    // across both pure table-backed and @table + @context union seeds.
     const cleanSqliteSeeds = [
       "l2-probe-15",
       "l2-probe-21",
       "l2-probe-23",
-      "l2-probe-62",
       "l2-probe-95",
-      "l2-probe-109",
       "l2-probe-131",
       "l2-probe-137",
+      "l2-probe-157",
+      "l2-probe-201",
     ];
     for (const seed of cleanSqliteSeeds) {
       const bundle = generateBundle({ seed, level: "physical-sql" });
