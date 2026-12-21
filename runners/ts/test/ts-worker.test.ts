@@ -41,31 +41,10 @@ async function isPostgresAvailable(): Promise<boolean> {
   }
 }
 
-/**
- * Seeds in the `l1-parity-*` scan that trigger genuine upstream bugs in `@useverdict/*@0.3.0`
- * (kept `supported: true` in `isLevel1SupportedByTs` so conformance campaigns continue reporting them):
- * - `l1-parity-41`, `l1-parity-59`, `l1-parity-64`, `l1-parity-144`: `client.sql.isAuthorized` throws
- *   `EngineError [clause-scope]: Clause goal must use the clause scope` on disjunctive recursive rules.
- * - `l1-parity-149`: `client.sql.isAuthorized` emits `NOT EXISTS (WITH RECURSIVE "verdict_outer_column" ...)`
- *   causing PostgreSQL to cache the first row's outer column in an InitPlan across outer rows.
- */
-const KNOWN_UPSTREAM_0_3_0_ALPHA_1_BUG_SEEDS = new Set([
-  "l1-parity-41",
-  "l1-parity-59",
-  "l1-parity-64",
-  "l1-parity-144",
-  "l1-parity-149",
-]);
-
-function collectEligibleLevel1Bundles(
-  targetCount: number,
-  prefix = "ts-l1",
-  excludeSeeds: ReadonlySet<string> = new Set(),
-): SemanticBundle[] {
+function collectEligibleLevel1Bundles(targetCount: number, prefix = "ts-l1"): SemanticBundle[] {
   const bundles: SemanticBundle[] = [];
   for (let i = 0; bundles.length < targetCount && i < targetCount * 20; i++) {
     const seed = `${prefix}-${i}`;
-    if (excludeSeeds.has(seed)) continue;
     const bundle = generateBundle({ seed, level: "deductive" });
     if (isLevel1SupportedByTs(bundle).supported) {
       bundles.push(bundle);
@@ -78,12 +57,10 @@ function collectEligibleLevel2Bundles(
   backend: TsLevel2Backend,
   targetCount: number,
   prefix: string,
-  excludeSeeds: ReadonlySet<string> = new Set(),
 ): SemanticBundle[] {
   const bundles: SemanticBundle[] = [];
   for (let i = 0; bundles.length < targetCount && i < targetCount * 40; i++) {
     const seed = `${prefix}-${i}`;
-    if (excludeSeeds.has(seed)) continue;
     const bundle = generateBundle({ seed, level: "physical-sql" });
     if (isLevel2SupportedByTs(bundle, backend).supported) {
       bundles.push(bundle);
@@ -275,11 +252,7 @@ describe("verdict-conformance-ts-worker", () => {
   }, 30_000);
 
   it("matches @useverdict/oracle across 60 generated Level 1 bundles on both sqlite-split and postgres-1to1", async () => {
-    const bundles = collectEligibleLevel1Bundles(
-      60,
-      "l1-parity",
-      KNOWN_UPSTREAM_0_3_0_ALPHA_1_BUG_SEEDS,
-    );
+    const bundles = collectEligibleLevel1Bundles(60, "l1-parity");
     expect(bundles).toHaveLength(60);
 
     // Ensure the sampled corpus genuinely covers int64-full and both correlated/semi-join sql.exists.
@@ -473,17 +446,7 @@ describe("verdict-conformance-ts-worker", () => {
   });
 
   it("matches @useverdict/oracle across generated Level 2 bundles on postgres-mapped and sqlite-mapped", async () => {
-    // Seeds from the l2-probe-* scan that hit genuine upstream 0.3.0 bugs:
-    // - postgres-mapped: l2-probe-48 (correlated sql.exists InitPlan caching, pg-outer-column-initplan)
-    //   and l2-probe-79 (client.sql.isAuthorized clause-scope crash)
-    // - sqlite-mapped: seeds with ordered scalar comparisons in sql.exists
-    //   (EngineError [unsupported-subquery-comparison])
-    const pgBundles = collectEligibleLevel2Bundles(
-      "postgres-mapped",
-      20,
-      "l2-probe",
-      new Set(["l2-probe-48", "l2-probe-79"]),
-    );
+    const pgBundles = collectEligibleLevel2Bundles("postgres-mapped", 20, "l2-probe");
     expect(pgBundles).toHaveLength(20);
     expect(pgBundles.some((b) => b.capabilities.includes("int64-full"))).toBe(true);
     expect(
@@ -533,25 +496,13 @@ describe("verdict-conformance-ts-worker", () => {
       }
     }
 
-    // Exercise clean Level 2 sqlite-mapped seeds (including real sql.exists & sql.enumerate execution)
-    // across both pure table-backed and @table + @context union seeds.
-    const cleanSqliteSeeds = [
-      "l2-probe-15",
-      "l2-probe-21",
-      "l2-probe-23",
-      "l2-probe-95",
-      "l2-probe-131",
-      "l2-probe-137",
-      "l2-probe-157",
-      "l2-probe-201",
-    ];
-    for (const seed of cleanSqliteSeeds) {
-      const bundle = generateBundle({ seed, level: "physical-sql" });
-      expect(isLevel2SupportedByTs(bundle, "sqlite-mapped")).toEqual({ supported: true });
+    const sqliteBundles = collectEligibleLevel2Bundles("sqlite-mapped", 20, "l2-probe");
+    expect(sqliteBundles).toHaveLength(20);
+    for (const bundle of sqliteBundles) {
       const expected = evaluateBundle(bundle);
       const actual = evaluateWithSqliteMapped(bundle);
-      const diff = diffRequestResults("oracle", expected, `sqlite-mapped(${seed})`, actual);
-      expect(diff, `seed=${seed}`).toBeNull();
+      const diff = diffRequestResults("oracle", expected, `sqlite-mapped(${bundle.seed})`, actual);
+      expect(diff, `seed=${bundle.seed}`).toBeNull();
     }
   }, 120_000);
 

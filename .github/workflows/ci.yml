@@ -89,6 +89,6 @@ jobs:
       - run: pnpm fuzz:triad --seeds 200
       - run: CGO_ENABLED=0 go test ./...
         working-directory: runners/go
-      - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2
-      - run: pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2
-      - run: pnpm fuzz:negative --seeds 100
+      - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2 --strict
+      - run: pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2 --strict
+      - run: pnpm fuzz:negative --seeds 100 --strict
