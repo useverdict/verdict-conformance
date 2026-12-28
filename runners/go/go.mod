@@ -6,7 +6,7 @@ tool useverdict.dev/go/verdict/cmd/verdict-gen
 
 require (
 	github.com/jackc/pgx/v5 v5.7.6
-	useverdict.dev/go/verdict v0.3.1
+	useverdict.dev/go/verdict v0.4.0
 )
 
 require (
