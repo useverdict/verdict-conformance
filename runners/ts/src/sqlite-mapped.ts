@@ -244,6 +244,8 @@ function evaluateOperation(
       };
     }
 
+    case "prove":
+      throw new Error("Unsupported proof operation");
     case "query": {
       const { query, freeVarNames } = buildEngineQuery(operation);
       const rows = client.query(query, evalOpts);

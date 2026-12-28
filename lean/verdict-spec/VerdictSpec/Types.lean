@@ -157,6 +157,8 @@ inductive Operation where
   | sqlExists (correlated : Bool) (actor : GroundValue) (action : String) (candidateDomain : List GroundValue)
   | sqlEnumerate (actor : GroundValue) (action resourceType : String)
       (candidateDomain : List GroundValue)
+  | prove (goal : Fact)
+  | pairedExists (pairs : List (GroundValue × GroundValue)) (actions : List String)
   | query (predicate : String) (args : List QueryArg)
   deriving Repr
 

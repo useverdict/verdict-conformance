@@ -260,6 +260,9 @@ importers:
       '@types/pg':
         specifier: ^8.15.5
         version: 8.23.1
+      '@useverdict/conformance':
+        specifier: workspace:*
+        version: link:../../packages/conformance
       verdict-conformance-fuzzer:
         specifier: workspace:*
         version: link:../../harness/fuzzer

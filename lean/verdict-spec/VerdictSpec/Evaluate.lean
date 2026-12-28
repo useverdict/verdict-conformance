@@ -32,6 +32,9 @@ def queryMatches (args : List QueryArg) (terms : List GroundValue) (bindings : B
   (queryProjection args terms bindings).isSome
 
 def evalOperation (facts : List Fact) : Operation → OperationResult
+  | .prove goal => .boolean (facts.contains goal)
+  | .pairedExists pairs actions => .tuples (canonicalTuples (pairs.map fun (actor, resource) =>
+      [actor, resource] ++ actions.map fun action => .bool (evalAuthorize facts actor action resource)))
   | .authorize actor action resource => .boolean (evalAuthorize facts actor action resource)
   | .enumerate actor action resourceType =>
     .values (canonicalValues (authorizedResources facts actor action resourceType))

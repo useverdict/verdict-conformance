@@ -32,7 +32,7 @@ private def checkTerm (decls : Declarations) : RuleTerm → Except String (Optio
 private def checkAtom (decls : Declarations) (predicate : String) (terms : List RuleTerm) :
     Except String Unit := do
   let actual ← terms.mapM (checkTerm decls)
-  if predicate == "allow" || predicate == "deny" then
+  if (predicate == "allow" || predicate == "deny") && (declarationsLookup decls predicate).isNone then
     match actual with
     | [some actor, some "string", some resource] =>
       requireValid (decls.entities.contains actor && decls.entities.contains resource)
@@ -108,9 +108,25 @@ private def checkMapping (decls : Declarations) (tables : List PhysicalTable)
   let some table := tables.find? (·.tableName == mapping.tableName) | throw "Unknown mapped table"
   let columns := table.columns.map PhysicalColumn.name
   requireValid (mapping.columns.all (fun c => columns.contains c.column)) "Unknown mapped column"
+  for mapped in mapping.columns do
+    let some physical := table.columns.find? (·.name == mapped.column) | throw "Unknown mapped column"
+    let entity := decls.entities.contains mapped.termType
+    if entity || mapped.termType == "string" then
+      requireValid (["text", "varchar", "uuid"].contains physical.sqlType) "Invalid physical type"
+    if mapped.termType == "int" then
+      requireValid (["integer", "bigint", "timestamptz:s", "timestamptz:ms"].contains physical.sqlType)
+        "Invalid physical type"
+    if entity then
+      for row in table.rows do
+        match (row.lookup mapped.column).join with
+        | none | some (.string _) | some (.identity _ _) => pure ()
+        | _ => throw "Invalid entity cell"
   if let some whereClause := mapping.whereClause then checkWhere columns whereClause
 
 private def checkOperation (decls : Declarations) : Operation → Except String Unit
+  | .prove goal => do
+    let some decl := declarationsLookup decls goal.predicate | throw "Unknown proof predicate"
+    requireValid (goal.terms.map GroundValue.typeName == decl.argTypes) "Invalid proof goal"
   | .query predicate args => do
     let some decl := declarationsLookup decls predicate | throw "Unknown query predicate"
     requireValid (args.length == decl.argTypes.length) "Invalid query arity"
@@ -144,7 +160,7 @@ def validateBundle (bundle : SemanticBundle) : Except String Unit := do
   requireValid (distinct (decls.predicates.map PredicateDecl.name) &&
     distinct (decls.globals.map GlobalDecl.name)) "Duplicate declaration"
   for decl in decls.predicates do
-    requireValid (decl.name != "allow" && decl.name != "deny" &&
+    requireValid ((decl.name != "allow" && decl.name != "deny" || decl.argTypes.length != 3) &&
       ["fact", "derived"].contains decl.kind && decl.argTypes.all (declaredTypes decls).contains)
       "Invalid predicate declaration"
   for global in decls.globals do

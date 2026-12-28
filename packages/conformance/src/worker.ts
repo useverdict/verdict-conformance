@@ -31,9 +31,10 @@ export class WorkerFailure extends Error {
 
 /** Production workers can report a documented capability limit for an individual operation. */
 export type TargetOperationResult = OperationResult | { kind: "unsupported"; reason: string };
+export type Telemetry = { sql: string[]; paramCount: number; explain?: unknown };
 export type TargetRequestResult = {
   id: string;
-  operations: { id: string; result: TargetOperationResult }[];
+  operations: { id: string; result: TargetOperationResult; telemetry?: Telemetry }[];
 };
 export type WorkerResponseFor<R extends TargetRequestResult> =
   | { id: string; ok: true; requests: R[] }
@@ -55,7 +56,13 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
   private failure?: Error;
   private exited = false;
 
-  constructor(executable: string, args = ["--stdio"], label = "worker", cwd?: string) {
+  constructor(
+    executable: string,
+    args = ["--stdio"],
+    label = "worker",
+    cwd?: string,
+    requireTelemetry = false,
+  ) {
     this.child = spawn(executable, args, {
       stdio: ["pipe", "pipe", "pipe"],
       cwd,
@@ -78,7 +85,12 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
       if (!entry) return;
       this.pending.delete(response.id);
       if (response.ok) {
-        entry.resolve(response.requests);
+        try {
+          validateTelemetry(response.requests, requireTelemetry);
+          entry.resolve(response.requests);
+        } catch (error) {
+          entry.reject(new WorkerFailure("INVALID_TELEMETRY", String(error)));
+        }
       } else {
         entry.reject(new WorkerFailure(response.error.code, response.error.message));
       }
@@ -243,4 +255,23 @@ export async function evaluateAotBatch(
       bundles.map((bundle) => JSON.stringify({ id: bundle.seed, bundle })).join("\n") + "\n",
     );
   });
+}
+
+export function validateTelemetry(requests: TargetRequestResult[], required: boolean) {
+  for (const request of requests) {
+    for (const { id, result, telemetry: t } of request.operations) {
+      if (t === undefined && (!required || result.kind === "unsupported")) continue;
+      if (
+        !t ||
+        !Array.isArray(t.sql) ||
+        (!t.sql.length &&
+          (t.paramCount !== 0 ||
+            (t.explain !== undefined && (!Array.isArray(t.explain) || t.explain.length !== 0)))) ||
+        !t.sql.every((s) => typeof s === "string" && s.trim()) ||
+        !Number.isSafeInteger(t.paramCount) ||
+        t.paramCount < 0
+      )
+        throw new Error("Invalid or missing telemetry for " + request.id + "/" + id);
+    }
+  }
 }

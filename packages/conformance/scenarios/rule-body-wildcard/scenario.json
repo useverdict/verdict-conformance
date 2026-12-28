@@ -1,0 +1,108 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "secrets",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "env_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "archived",
+          "sqlType": "boolean",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_secrets_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_secrets_env_id",
+          "method": "btree",
+          "columns": ["env_id"]
+        },
+        {
+          "name": "idx_secrets_archived",
+          "method": "btree",
+          "columns": ["archived"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "Secret",
+            "id": "assigned"
+          },
+          "env_id": {
+            "kind": "identity",
+            "entityType": "Environment",
+            "id": "prod"
+          },
+          "archived": {
+            "kind": "bool",
+            "value": false
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "query_0",
+          "kind": "query",
+          "predicate": "visible",
+          "args": [
+            {
+              "free": "secret"
+            }
+          ]
+        },
+        {
+          "id": "query_1",
+          "kind": "query",
+          "predicate": "blocked",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Secret",
+                "id": "assigned"
+              }
+            },
+            {
+              "bound": {
+                "kind": "string",
+                "value": "edit"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Environment",
+                "id": "other"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "query_1": true
+  }
+}

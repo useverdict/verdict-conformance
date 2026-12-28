@@ -22,6 +22,7 @@ Key properties proved in [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean):
 | **Guaranteed cycle termination**      | Fixed-point saturation terminates even when folders, groups, or roles contain circular references                                                             | `fixed_point_bound`, `step_decreases`, `saturate_closed`                                                                             |
 | **Order and duplicate invariance**    | Reordering rules, permuting physical table rows, or duplicating rows never changes authorization or query results                                             | `evalCore_authorize_invariance`, `evalCore_invariance`, `projectTables_invariance`, `stratum_invariance`                             |
 | **`NULL`-excluding table projection** | `NULL` cells in mapped columns never leak into derived facts, bypass `@where` filters, or introduce duplicate facts                                           | `projectRow_total`, `projectTables_nodup`, `projectTables_origin`                                                                    |
+| **Positive proof-witness soundness**  | Accepted proof witnesses match the full stratified decision, and every step in a non-empty witness is grounded in a valid positive derivation                 | `checkWitness_sound`, `witness_soundness`, `checkSteps_sound`, `grounded_steps_sound`                                                |
 
 ## File layout
 
@@ -30,9 +31,9 @@ Key properties proved in [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean):
 | [`VerdictSpec/Types.lean`](VerdictSpec/Types.lean)                            | Core values (`Identity`, `Int64`, `String`, `Bool`, `Timestamp`), rule ASTs, table mappings, and canonical ordering                                |
 | [`VerdictSpec/Core.lean`](VerdictSpec/Core.lean)                              | Inductive derivation rules (`Derives`, `SourceProgramDerives`) and computable stratified least-fixed-point evaluator (`evalCore`, `evalAuthorize`) |
 | [`VerdictSpec/Mapping.lean`](VerdictSpec/Mapping.lean)                        | `@where` filter evaluation and `NULL`-excluding table row projection (`projectRow`, `projectTables`)                                               |
-| [`VerdictSpec/Validate.lean`](VerdictSpec/Validate.lean)                      | Input bundle validation (stratification, range restriction, types)                                                                                 |
-| [`VerdictSpec/Evaluate.lean`](VerdictSpec/Evaluate.lean)                      | Request execution (`authorize`, `enumerate`, `filter`, `sqlExists`, `sqlEnumerate`, `query`)                                                       |
-| [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean)                          | Machine-checked proofs covering all six property families above                                                                                    |
+| [`VerdictSpec/Validate.lean`](VerdictSpec/Validate.lean)                      | Input bundle validation (stratification, range restriction, types, physical column-type and entity-cell mappings, `prove` goals)                   |
+| [`VerdictSpec/Evaluate.lean`](VerdictSpec/Evaluate.lean)                      | Request execution (`authorize`, `enumerate`, `filter`, `sqlExists`, `sqlEnumerate`, `prove`, `pairedExists`, `query`)                              |
+| [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean)                          | Machine-checked proofs covering the property families in the theorem map                                                                           |
 | [`VerdictSpec/Json.lean`](VerdictSpec/Json.lean)                              | NDJSON stdio wire serialization for the fuzzer harness                                                                                             |
 | [`VerdictSpec/Tests.lean`](VerdictSpec/Tests.lean) & [`Main.lean`](Main.lean) | Sanity checks and the `verdict-spec --stdio` CLI entrypoint                                                                                        |
 

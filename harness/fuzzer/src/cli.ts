@@ -7,6 +7,8 @@ import { runNegativeCampaign } from "./negative.js";
 import { runTriadCampaign } from "./coordinator.js";
 
 type CliConfig = {
+  baseline?: string;
+  manifest?: string;
   sdk: SdkFilter;
   seeds: number;
   level: "both" | "deductive" | "physical-sql";
@@ -26,6 +28,8 @@ type CliConfig = {
 };
 
 function parseArgs(argv: string[]): CliConfig {
+  let baseline: string | undefined;
+  let manifest: string | undefined;
   let sdk: SdkFilter = "all";
   let seeds = 200;
   let level: "both" | "deductive" | "physical-sql" = "both";
@@ -44,7 +48,9 @@ function parseArgs(argv: string[]): CliConfig {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--sdk") {
+    if (arg === "--manifest" && argv[i + 1]) manifest = argv[++i];
+    else if (arg === "--baseline" && argv[i + 1]) baseline = argv[++i];
+    else if (arg === "--sdk") {
       const next = argv[++i];
       if (next !== "all" && next !== "go" && next !== "ts")
         throw new Error(`Invalid --sdk value: ${next}`);
@@ -97,6 +103,8 @@ function parseArgs(argv: string[]): CliConfig {
 
   return {
     sdk,
+    baseline,
+    manifest,
     seeds,
     level,
     workers,
@@ -142,15 +150,20 @@ function printScorecard(summary: Level2CampaignSummary): void {
 
 async function main(): Promise<void> {
   const config = parseArgs(process.argv.slice(2));
+  if ((config.baseline || config.manifest) && !config.level2 && !config.multiEngine)
+    throw new Error("Invalid baseline mode");
   if (config.negative) {
     const summary = await runNegativeCampaign({
       sdk: config.sdk,
+
       seeds: config.seeds,
       seedPrefix: config.seedPrefix ?? "neg",
       timeoutMs: config.timeoutMs,
       strict: config.strict,
     });
+
     if (config.json) {
+      if ("issues" in summary) console.error(summary.issues);
       console.log(JSON.stringify(summary, null, 2));
     } else {
       for (const [engine, score] of Object.entries(summary.scores)) {
@@ -169,6 +182,8 @@ async function main(): Promise<void> {
   if (config.level2) {
     const summary = await runLevel2Campaign({
       sdk: config.sdk,
+      baseline: config.baseline,
+      manifest: config.manifest,
       pgSeeds: config.pgSeeds,
       sqliteSeeds: config.sqliteSeeds,
       aotSeeds: config.aotSeeds,
@@ -177,6 +192,7 @@ async function main(): Promise<void> {
       seedPrefix: config.seedPrefix ?? "level2",
       strict: config.strict,
     });
+    if ("issues" in summary) console.error(summary.issues);
     if (config.json) {
       console.log(JSON.stringify(summary, null, 2));
     } else {
@@ -191,6 +207,8 @@ async function main(): Promise<void> {
   if (config.multiEngine) {
     const summary = await runLevel1Campaign({
       sdk: config.sdk,
+      baseline: config.baseline,
+      manifest: config.manifest,
       seeds: config.seeds,
       workers: config.workers,
       batchSize: config.batchSize,

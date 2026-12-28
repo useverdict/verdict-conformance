@@ -328,6 +328,8 @@ async function evaluateOperation(
       };
     }
 
+    case "prove":
+      throw new Error("Unsupported proof operation");
     case "query": {
       const { query, freeVarNames } = buildEngineQuery(operation);
       const rows = await client.query(query, reqOpts);

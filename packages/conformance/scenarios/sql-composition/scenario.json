@@ -1,0 +1,288 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "grants",
+      "columns": [
+        {
+          "name": "actor",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "resource",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_grants_actor",
+          "method": "btree",
+          "columns": ["actor"]
+        },
+        {
+          "name": "idx_grants_resource",
+          "method": "btree",
+          "columns": ["resource"]
+        }
+      ],
+      "rows": [
+        {
+          "actor": {
+            "kind": "string",
+            "value": "alice"
+          },
+          "resource": {
+            "kind": "string",
+            "value": "root"
+          }
+        },
+        {
+          "actor": {
+            "kind": "string",
+            "value": "alice"
+          },
+          "resource": {
+            "kind": "string",
+            "value": "leaf"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "parents",
+      "columns": [
+        {
+          "name": "child",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "parent",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_parents_child",
+          "method": "btree",
+          "columns": ["child"]
+        },
+        {
+          "name": "idx_parents_parent",
+          "method": "btree",
+          "columns": ["parent"]
+        }
+      ],
+      "rows": [
+        {
+          "child": {
+            "kind": "string",
+            "value": "leaf"
+          },
+          "parent": {
+            "kind": "string",
+            "value": "root"
+          }
+        },
+        {
+          "child": {
+            "kind": "string",
+            "value": "blocked"
+          },
+          "parent": {
+            "kind": "string",
+            "value": "root"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "leaf"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "blocked"
+          }
+        },
+        {
+          "id": "filter_2",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "root"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "leaf"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "blocked"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "missing"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_3",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Document"
+        },
+        {
+          "id": "sql_exists_4",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "root"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "leaf"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "blocked"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "missing"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_5",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Document",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "root"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "leaf"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "blocked"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "missing"
+            }
+          ]
+        },
+        {
+          "id": "query_6",
+          "kind": "query",
+          "predicate": "readable",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "free": "doc"
+            }
+          ]
+        },
+        {
+          "id": "prove_7",
+          "kind": "prove",
+          "predicate": "readable",
+          "terms": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "alice"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "leaf"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": false
+  }
+}

@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { runLevel1Campaign, runLevel2Campaign } from "./campaign.js";
+import { runLevel1Campaign, runLevel2Campaign, runScenarios } from "./campaign.js";
 import { runNegativeCampaign } from "./negative.js";
 import { runReproducers } from "./reproducers.js";
 import type { WorkerCommand } from "./worker.js";
 
-const help = `Usage: verdict-conformance <level1|level2|negative|reproducers> [flags]
+const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|scenarios> [flags]
   level1, level2: --worker [name=]cmd (repeatable), --aot-worker [name=]cmd (repeatable)
     --seeds N --aot-seeds N --seed-prefix STR --workers N --batch-size N --strict --out-dir DIR --json
-  level2: --dialect pg|sqlite
+  level1, level2, scenarios: --dialect pg|sqlite
+  level1, level2, scenarios: --baseline PATH --manifest PATH --require-telemetry
   negative: --worker [name=]cmd --seeds N --seed-prefix STR --timeout-ms N --strict --out-dir DIR --json
   reproducers: --suite go|ts --worker cmd --negative-worker cmd
 `;
@@ -34,6 +35,9 @@ async function main() {
   const { values } = parseArgs({
     args,
     options: {
+      baseline: { type: "string" },
+      manifest: { type: "string" },
+      "require-telemetry": { type: "boolean" },
       worker: { type: "string", multiple: true },
       "aot-worker": { type: "string", multiple: true },
       "negative-worker": { type: "string", multiple: true },
@@ -59,25 +63,32 @@ async function main() {
     strict: values.strict,
     outDir: values["out-dir"],
   };
+  if (values.dialect !== undefined && values.dialect !== "pg" && values.dialect !== "sqlite")
+    throw new Error("Invalid dialect");
   const campaign = {
+    dialect: values.dialect === "sqlite" ? ("sqlite" as const) : ("pg" as const),
     ...common,
+    baseline: values.baseline,
+    manifest: values.manifest,
+    requireTelemetry: values["require-telemetry"],
     aotWorkers: commands(values["aot-worker"], "aot"),
     aotSeeds: number(values["aot-seeds"]),
     concurrency: number(values.workers),
     batchSize: number(values["batch-size"]),
   };
+  if (
+    !["level1", "level2", "scenarios"].includes(mode) &&
+    (campaign.baseline || campaign.manifest || campaign.requireTelemetry)
+  )
+    throw new Error("Unsupported gate options");
   let summary;
   switch (mode) {
     case "level1":
       summary = await runLevel1Campaign(campaign);
       break;
+    case "scenarios":
     case "level2":
-      if (values.dialect && values.dialect !== "pg" && values.dialect !== "sqlite")
-        throw new Error("Invalid dialect");
-      summary = await runLevel2Campaign({
-        ...campaign,
-        dialect: values.dialect === "sqlite" ? "sqlite" : "pg",
-      });
+      summary = await (mode === "scenarios" ? runScenarios : runLevel2Campaign)(campaign);
       break;
     case "negative":
       if (!workers.length) throw new Error("At least one worker is required");

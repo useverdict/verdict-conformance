@@ -7,6 +7,7 @@ import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import * as language from "@useverdict/language";
 vi.mock("@useverdict/language", { spy: true });
+import { Gates } from "@useverdict/conformance";
 import { evaluateBundle } from "@useverdict/oracle";
 import type { SemanticBundle, WorkerResponse } from "@useverdict/oracle";
 import { diffRequestResults, generateBundle } from "verdict-conformance-fuzzer";
@@ -39,6 +40,32 @@ async function isPostgresAvailable(): Promise<boolean> {
   } finally {
     await client.end().catch(() => {});
   }
+}
+
+async function checkPostgresParity(
+  target: "postgres-1to1" | "postgres-mapped",
+  worker: Postgres1to1Worker | PostgresMappedWorker,
+  bundles: SemanticBundle[],
+) {
+  const gates = new Gates("parity", "pg", [target], {
+    baseline: resolve(here, "../../../conformance-baseline.json"),
+  });
+  for (const bundle of bundles) {
+    const id = bundle.seed;
+    const response = await worker.evaluate(bundle).then(
+      (requests) => ({ id, ok: true as const, requests }),
+      (error: unknown) => {
+        if (!(error instanceof Error)) throw error;
+        return {
+          id,
+          ok: false as const,
+          error: { code: "EVALUATION_ERROR", message: error.message },
+        };
+      },
+    );
+    gates.evaluate(target, bundle, response);
+  }
+  expect(gates.finish().issues).toEqual([]);
 }
 
 function collectEligibleLevel1Bundles(targetCount: number, prefix = "ts-l1"): SemanticBundle[] {
@@ -145,22 +172,16 @@ describe("verdict-conformance-ts-worker", () => {
     expect(isLevel1SupportedByTs(level2).supported).toBe(false);
 
     let tsBundle: SemanticBundle | undefined;
-    let zeroArityBundle: SemanticBundle | undefined;
+    const zeroArityBundle = structuredClone(eligible);
+    zeroArityBundle.declarations.predicates.push({ name: "invalid", kind: "fact", argTypes: [] });
     const undefPredBundle = structuredClone(eligible);
     undefPredBundle.rules.helpers = undefPredBundle.rules.helpers.filter(
       (rule) => rule.head.predicate !== "link",
     );
-    for (let i = 0; i < 300 && (!tsBundle || !zeroArityBundle || !undefPredBundle); i++) {
+    for (let i = 0; i < 300 && !tsBundle; i++) {
       const candidate = generateBundle({ seed: `cap-probe-${i}`, level: "deductive" });
       if (!tsBundle && candidate.capabilities.includes("timestamptz")) {
         tsBundle = candidate;
-      }
-      if (
-        !zeroArityBundle &&
-        !candidate.capabilities.includes("timestamptz") &&
-        candidate.declarations.predicates.some((p) => p.argTypes.length === 0)
-      ) {
-        zeroArityBundle = candidate;
       }
     }
     expect(tsBundle).toBeDefined();
@@ -286,18 +307,8 @@ describe("verdict-conformance-ts-worker", () => {
           sqliteActual,
         );
         expect(sqliteDiff, `seed=${bundle.seed}`).toBeNull();
-
-        if (pgWorker) {
-          const pgActual = await pgWorker.evaluate(bundle);
-          const pgDiff = diffRequestResults(
-            "oracle",
-            expected,
-            `postgres-1to1(${bundle.seed})`,
-            pgActual,
-          );
-          expect(pgDiff, `seed=${bundle.seed}`).toBeNull();
-        }
       }
+      if (pgWorker) await checkPostgresParity("postgres-1to1", pgWorker, bundles);
     } finally {
       await pgWorker?.close();
     }
@@ -388,6 +399,15 @@ describe("verdict-conformance-ts-worker", () => {
     expect(isLevel2SupportedByTs(level1, "postgres-mapped").supported).toBe(false);
     expect(isLevel2SupportedByTs(level1, "sqlite-mapped").supported).toBe(false);
 
+    const bigint = generateBundle({
+      seed: "bigint",
+      level: "physical-sql",
+      dialect: "pg",
+      storageProfile: "bigint",
+      allowTimestamptz: false,
+    });
+    expect(isLevel2SupportedByTs(bigint, "postgres-mapped")).toEqual({ supported: true });
+
     // Reject timestamp mappings on identity columns.
     for (const tsSqlType of ["timestamptz", "timestamptz:s", "timestamptz:ms"]) {
       const mappedTs = structuredClone(pgBundle);
@@ -398,13 +418,14 @@ describe("verdict-conformance-ts-worker", () => {
     }
 
     for (const [seed, sqlType] of [
-      ["level2-pg-1", "timestamptz:ms"],
+      ["level2-pg-0", "timestamptz:ms"],
       ["level2-pg-2", "timestamptz:s"],
     ]) {
       const epochBundle = generateBundle({
         seed,
         level: "physical-sql",
         dialect: "pg",
+        storageProfile: "text",
         mappedTimestamptzInt: true,
       });
       expect(
@@ -433,13 +454,13 @@ describe("verdict-conformance-ts-worker", () => {
     ).toEqual({ supported: true });
     expect(
       isLevel2SupportedByTs(
-        generateBundle({ seed: "l2-scan-0", level: "physical-sql" }),
+        generateBundle({ seed: "l2-scan-0", level: "physical-sql", storageProfile: "text" }),
         "postgres-mapped",
       ),
     ).toEqual({ supported: true });
     expect(
       isLevel2SupportedByTs(
-        generateBundle({ seed: "l2-scan-31", level: "physical-sql" }),
+        generateBundle({ seed: "l2-scan-31", level: "physical-sql", storageProfile: "text" }),
         "postgres-mapped",
       ),
     ).toEqual({ supported: true });
@@ -460,25 +481,16 @@ describe("verdict-conformance-ts-worker", () => {
       const pgWorker = new PostgresMappedWorker();
       const scratchSchema = pgWorker.schemaName;
       try {
-        const epochBundles = ["level2-pg-1", "level2-pg-2"].map((seed) =>
+        const epochBundles = ["level2-pg-0", "level2-pg-2"].map((seed) =>
           generateBundle({
             seed,
             level: "physical-sql",
             dialect: "pg",
+            storageProfile: "text",
             mappedTimestamptzInt: true,
           }),
         );
-        for (const bundle of [...pgBundles, ...epochBundles]) {
-          const expected = evaluateBundle(bundle);
-          const actual = await pgWorker.evaluate(bundle);
-          const diff = diffRequestResults(
-            "oracle",
-            expected,
-            `postgres-mapped(${bundle.seed})`,
-            actual,
-          );
-          expect(diff, `seed=${bundle.seed}`).toBeNull();
-        }
+        await checkPostgresParity("postgres-mapped", pgWorker, [...pgBundles, ...epochBundles]);
       } finally {
         await pgWorker.close();
       }

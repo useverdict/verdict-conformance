@@ -1,0 +1,334 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "repositories",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "visibility",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_repositories_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_repositories_visibility",
+          "method": "btree",
+          "columns": ["visibility"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "docs"
+          },
+          "visibility": {
+            "kind": "string",
+            "value": "public"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "team_members",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "team_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_team_members_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_team_members_team_id",
+          "method": "btree",
+          "columns": ["team_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "team_id": {
+            "kind": "identity",
+            "entityType": "Team",
+            "id": "core"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "team_repo_roles",
+      "columns": [
+        {
+          "name": "team_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "repo_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_team_repo_roles_team_id",
+          "method": "btree",
+          "columns": ["team_id"]
+        },
+        {
+          "name": "idx_team_repo_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_team_repo_roles_repo_id",
+          "method": "btree",
+          "columns": ["repo_id"]
+        }
+      ],
+      "rows": [
+        {
+          "team_id": {
+            "kind": "identity",
+            "entityType": "Team",
+            "id": "core"
+          },
+          "role": {
+            "kind": "string",
+            "value": "write"
+          },
+          "repo_id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "repo_roles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "repo_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_repo_roles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_repo_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_repo_roles_repo_id",
+          "method": "btree",
+          "columns": ["repo_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "repo_id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "docs"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "push",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        },
+        {
+          "id": "authorize_3",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "delete",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        },
+        {
+          "id": "filter_4",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Repository",
+              "id": "docs"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_5",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resourceType": "Repository"
+        },
+        {
+          "id": "sql_exists_6",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Repository",
+              "id": "docs"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_7",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resourceType": "Repository",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Repository",
+              "id": "docs"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": false,
+    "authorize_2": true,
+    "authorize_3": true
+  }
+}

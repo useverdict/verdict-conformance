@@ -147,7 +147,7 @@ export function translateBundle(
   }
 
   for (const fact of bundle.groundFacts) {
-    const baseRel = baseRelations.get(fact.predicate)!.name;
+    const baseRel = baseRelations.get(fact.relation ?? fact.predicate)!.name;
     lines.push(
       rule(
         atom(
@@ -195,7 +195,7 @@ export function translateBundle(
                   ? {
                       kind: "identity",
                       entityType: mapped.termType,
-                      id: cell.kind === "string" ? cell.value : cell.id,
+                      id: cell.kind === "identity" ? cell.id : cell.value,
                     }
                   : cell;
               const tid = typeId(mapped.termType);
@@ -283,7 +283,7 @@ export function translateBundle(
       lines.push(
         rule(
           atom(
-            rel(fact.predicate),
+            rel(fact.relation ?? fact.predicate),
             fact.terms.map((v) => values.id(v)),
           ),
           [],
@@ -333,12 +333,13 @@ export function translateBundle(
     }
 
     const triple = ["A", "B", "C"];
-    lines.push(
-      rule(atom(rel(authorization), triple), [
-        atom(rel("allow"), triple),
-        "!" + atom(rel("deny"), triple),
-      ]),
-    );
+    if (relations.get("allow")!.arity === 3 && relations.get("deny")!.arity === 3)
+      lines.push(
+        rule(atom(rel(authorization), triple), [
+          atom(rel("allow"), triple),
+          "!" + atom(rel("deny"), triple),
+        ]),
+      );
 
     const outputRelations = new Map<
       string | typeof authorization,
@@ -347,7 +348,8 @@ export function translateBundle(
     if (outputOnlyNeeded) {
       const needed = new Set<string | typeof authorization>();
       for (const op of request.operations) {
-        if (op.kind === "query") needed.add(op.predicate);
+        if (op.kind === "query") needed.add(op.relation ?? op.predicate);
+        else if (op.kind === "prove") needed.add(op.relation ?? op.predicate);
         else needed.add(authorization);
       }
       for (const [predicate, meta] of relations) {

@@ -141,10 +141,15 @@ export async function runTriadCampaign(
         const batchTasks = batches[batchIdx]!;
         const bundles = batchTasks.map((task) =>
           task.profile === 1
-            ? campaignLevel2Bundle(task.seed, "pg")
+            ? campaignLevel2Bundle(task.seed, "pg", true)
             : task.profile === 2
-              ? campaignLevel2Bundle(task.seed, "sqlite")
-              : generateBundle({ seed: task.seed, level: task.level, allowDerivedNegation: true }),
+              ? campaignLevel2Bundle(task.seed, "sqlite", true)
+              : generateBundle({
+                  seed: task.seed,
+                  level: task.level,
+                  allowDerivedNegation: true,
+                  extendedOperations: true,
+                }),
         );
 
         const [tsResults, souffleResults, leanResults] = await Promise.all([

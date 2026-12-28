@@ -38,14 +38,16 @@ Verifying a SQL compiler requires an independent reference implementation, or or
 
 Lean 4 proofs cover the core language semantics and table-to-fact projection for all valid inputs, but they don't verify the Go and TypeScript SQL compilers or database engine internals. Instead, each compiler's generated SQL runs on real databases and is checked against Lean through empirical differential fuzzing.
 
-| Guarantee                                  | Verification method            | Scope and artifact                                                                                                                                                                                                 |
-| :----------------------------------------- | :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Executable oracle soundness**            | Machine-checked Lean 4 proof   | `evalCore_correct` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) proves the executable evaluator matches the inductive derivation semantics.                                           |
-| **Default deny and deny dominance**        | Machine-checked Lean 4 proof   | `default_deny` and `deny_dominance` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove no access is granted without a matching `allow` and any `deny` overrides `allow`.              |
-| **Cycle termination and order invariance** | Machine-checked Lean 4 proof   | `fixed_point_bound` and `evalCore_invariance` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove saturation terminates on circular graphs and rule or row order never alters results. |
-| **`NULL`-excluding table projection**      | Machine-checked Lean 4 proof   | `projectRow_total` and `projectTables_nodup` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove `NULL` cells never leak into facts and projected facts are deduplicated.              |
-| **Compiled SQL and driver parity**         | Empirical differential fuzzing | Go (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`) and TypeScript (`@useverdict/postgres`, `@useverdict/sqlite`) checked on real PostgreSQL and SQLite databases.                                   |
-| **Malformed-input resilience**             | Empirical negative fuzzing     | Malformed `.vd` policies and host-SQL templates executed against Go and TypeScript parsers to verify structured diagnostics with no panics or hangs.                                                               |
+| Guarantee                                  | Verification method               | Scope and artifact                                                                                                                                                                                                                 |
+| :----------------------------------------- | :-------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Executable oracle soundness**            | Machine-checked Lean 4 proof      | `evalCore_correct` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) proves the executable evaluator matches the inductive derivation semantics.                                                           |
+| **Default deny and deny dominance**        | Machine-checked Lean 4 proof      | `default_deny` and `deny_dominance` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove no access is granted without a matching `allow` and any `deny` overrides `allow`.                              |
+| **Cycle termination and order invariance** | Machine-checked Lean 4 proof      | `fixed_point_bound` and `evalCore_invariance` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove saturation terminates on circular graphs and rule or row order never alters results.                 |
+| **`NULL`-excluding table projection**      | Machine-checked Lean 4 proof      | `projectRow_total` and `projectTables_nodup` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove `NULL` cells never leak into facts and projected facts are deduplicated.                              |
+| **Positive proof-witness soundness**       | Machine-checked Lean 4 proof      | `checkWitness_sound` and `witness_soundness` in [`VerdictSpec/Proofs.lean`](lean/verdict-spec/VerdictSpec/Proofs.lean) prove accepted proof witnesses match the stratified decision and ground every step in positive derivations. |
+| **Compiled SQL and driver parity**         | Empirical differential fuzzing    | Go (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`) and TypeScript (`@useverdict/postgres`, `@useverdict/sqlite`) checked on real PostgreSQL and SQLite databases.                                                   |
+| **SQL shape and query-plan gates**         | Empirical scenario and CST checks | Bundled PostgreSQL and SQLite scenario suites validate emitted SQL telemetry, CST structure, EXPLAIN index scans, and exact known-failure baselines via `@useverdict/conformance`.                                                 |
+| **Malformed-input resilience**             | Empirical negative fuzzing        | Malformed `.vd` policies and host-SQL templates executed against Go and TypeScript parsers to verify structured diagnostics with no panics or hangs.                                                                               |
 
 See [`lean/verdict-spec/README.md`](lean/verdict-spec/README.md) for the full theorem map and proof-audit commands.
 
@@ -55,7 +57,7 @@ The harness in `harness/fuzzer/` generates typed policy, schema, and request wor
 
 ### Oracle differential fuzzing (`fuzz:triad`)
 
-The Triad campaign compares Lean, Soufflé, and the TypeScript oracle across deductive and physical workloads. It exercises mutual recursion, logical `timestamptz`, nullary predicates, and derived negation. These generated features are reserved for the Triad campaign while the SDK campaigns exercise the common released language surface.
+The Triad campaign compares Lean, Soufflé, and the TypeScript oracle across deductive, physical, and committed scenario workloads (19 scenarios, 38 PostgreSQL and SQLite dialect variants). It exercises mutual recursion, logical `timestamptz`, derived negation, positive proof-witness goals, and paired dual-fragment `sql.exists` modes. These generated features are reserved for the Triad campaign while the SDK campaigns exercise the common released language surface.
 
 ### Pure deductive logic (`fuzz:level1`)
 
@@ -63,13 +65,17 @@ Level 1 tests multi-hop joins, recursive hierarchies with cycles, stratified neg
 
 ### Physical SQL and host execution (`fuzz:level2`)
 
-Level 2 exercises physical database schemas and dialect edge cases: multi-table unions, table-plus-context unions, mapped row filters, `NULL` cells in nullable columns, duplicate rows, mixed `uuid`/`text`/`varchar` keys for the same entity type, `timestamptz` columns, and 64-bit integer extremes.
+Level 2 exercises physical database schemas and dialect edge cases: multi-table unions, table-plus-context unions, mapped row filters, `NULL` cells in nullable columns, duplicate rows, PostgreSQL `uuid`, `bigint` (homogeneous `text` entity identities with `bigint` `int` columns), `text`, and `mixed` storage profiles with B-tree index metadata, `timestamptz` columns, and 64-bit integer extremes.
 
 Each workload runs sequential requests on a single compiled client to catch hot-cache parameter mix-ups, and asserts cross-operation parity across `authorize`, `enumerate`, `filter`, and composable SQL (`is_authorized` / `authorized_ids` / `sql.exists` / `sql.enumerate`).
 
+### Bundled SQL scenarios and structural gates
+
+`verdict-conformance scenarios` runs a bundled corpus of 19 committed `.vd` scenarios (38 dialect variants across PostgreSQL and SQLite, covering authorization and general profiles) in strict gate mode. Gate mode also runs on `level1` and `level2` when configured with a target manifest, known-failure baseline, or required telemetry, checking emitted SQL telemetry, dialect-specific CST structure, EXPLAIN index scans, and cross-target shape vectors.
+
 ### Malformed input safety (`fuzz:negative`)
 
-The negative campaign feeds malformed `.vd` policies and invalid host-SQL templates into the Go and TypeScript parsers to confirm they return structured diagnostics without panicking or hanging.
+The negative campaign feeds malformed `.vd` policies (including zero-arity, excess-arity, and `bigint` entity mapping declarations) and invalid host-SQL templates into the Go and TypeScript parsers to confirm they return structured diagnostics without panicking or hanging.
 
 ## Regressions caught
 
@@ -77,17 +83,17 @@ This verification approach has caught real correctness bugs across both the Go a
 
 ## Repository layout
 
-| Path                                                      | Role                                                                                                                 |
-| :-------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| [`lean/verdict-spec/`](lean/verdict-spec/README.md)       | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                          |
-| [`packages/oracle/`](packages/oracle/README.md)           | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                      |
-| [`packages/conformance/`](packages/conformance/README.md) | `@useverdict/conformance`: portable workload generator, delta-debugging shrinker, and `verdict-conformance` CLI      |
-| `runners/souffle/`                                        | Independent 64-bit Soufflé Datalog translator and runner                                                             |
-| `runners/go/`                                             | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)     |
-| `runners/ts/`                                             | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)             |
-| `harness/fuzzer/`                                         | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs |
-| [`reproducers/`](reproducers/README.md)                   | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                          |
-| [`docs/architecture.md`](docs/architecture.md)            | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking   |
+| Path                                                      | Role                                                                                                                                                      |
+| :-------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`lean/verdict-spec/`](lean/verdict-spec/README.md)       | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                                                               |
+| [`packages/oracle/`](packages/oracle/README.md)           | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                                                           |
+| [`packages/conformance/`](packages/conformance/README.md) | `@useverdict/conformance`: portable workload generator, bundled SQL scenarios, CST/EXPLAIN gates, delta-debugging shrinker, and `verdict-conformance` CLI |
+| `runners/souffle/`                                        | Independent 64-bit Soufflé Datalog translator and runner                                                                                                  |
+| `runners/go/`                                             | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)                                          |
+| `runners/ts/`                                             | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)                                                  |
+| `harness/fuzzer/`                                         | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs                                      |
+| [`reproducers/`](reproducers/README.md)                   | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                                                               |
+| [`docs/architecture.md`](docs/architecture.md)            | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking                                        |
 
 ## Running verification locally
 
@@ -116,10 +122,16 @@ pnpm fuzz:triad --seeds 200
 (cd runners/go && CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .)
 
 # Level 1: pure deductive logic: Go and TypeScript against Lean
-pnpm fuzz:level1 --seeds 20 --aot-seeds 2
+pnpm fuzz:level1 --seeds 20 --aot-seeds 2 --baseline conformance-baseline.json
 
 # Level 2: physical PostgreSQL and SQLite schemas, NULLs, duplicates, AOT, and SQL inlining
-pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2
+pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2 --baseline conformance-baseline.json --manifest conformance-manifest.json
+
+# Scenarios: bundled SQL authorization corpus with CST/EXPLAIN gates and known-failure baseline enforcement
+node packages/conformance/dist/cli.js scenarios --dialect pg \
+  --worker "go-pgx=runners/go/bin/verdict-go-worker --stdio --adapter pgx" \
+  --worker "postgres-mapped=node runners/ts/dist/cli.js --stdio --backend postgres-mapped" \
+  --baseline conformance-baseline.json --manifest conformance-manifest.json
 
 # Negative: malformed .vd policy and host-SQL no-panic checks
 pnpm fuzz:negative --seeds 100

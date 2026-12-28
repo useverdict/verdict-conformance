@@ -1,0 +1,163 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "user_grants",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "document_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_user_grants_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_user_grants_document_id",
+          "method": "btree",
+          "columns": ["document_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "reviewer"
+          },
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "draft"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "service_grants",
+      "columns": [
+        {
+          "name": "service_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "document_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_service_grants_service_id",
+          "method": "btree",
+          "columns": ["service_id"]
+        },
+        {
+          "name": "idx_service_grants_document_id",
+          "method": "btree",
+          "columns": ["document_id"]
+        }
+      ],
+      "rows": [
+        {
+          "service_id": {
+            "kind": "identity",
+            "entityType": "ServiceAccount",
+            "id": "reviewer"
+          },
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "status"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "query_0",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "reviewer"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "draft"
+              }
+            }
+          ]
+        },
+        {
+          "id": "query_1",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "ServiceAccount",
+                "id": "reviewer"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "status"
+              }
+            }
+          ]
+        },
+        {
+          "id": "query_2",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "ServiceAccount",
+                "id": "reviewer"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "draft"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "query_0": true,
+    "query_1": true,
+    "query_2": false
+  }
+}

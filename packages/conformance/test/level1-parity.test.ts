@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 import { evaluateBundle, validateSemanticBundle } from "@useverdict/oracle";
+import type { TargetRequestResult } from "../src/worker.js";
 import type { SemanticBundle } from "@useverdict/oracle";
 import { assessLevel1Result, campaignBundle, crossOperationMismatch } from "../src/level1.js";
 const workspaceRoot = resolve(import.meta.dirname, "../../..");
@@ -188,7 +189,7 @@ test("fixed SQLite bigint-global regressions are fatal with exact signature on s
 });
 
 test("Level 1 deny-only enumeration missing fact relation regression is fatal with exact signature", () => {
-  const bundle = campaignBundle("level1-175");
+  const bundle = campaignBundle("level1-2");
   const response = {
     id: bundle.seed,
     ok: false as const,
@@ -205,4 +206,83 @@ test("Level 1 deny-only enumeration missing fact relation regression is fatal wi
     known: false,
     signature: "evaluation_error",
   });
+});
+
+test("checks optional proof certificates and paired fragment results", () => {
+  const bundle = campaignBundle("extended", false, true);
+  const expected = evaluateBundle(bundle);
+  const request = bundle.requests[0]!;
+  const proof = request.operations.findIndex((op) => op.kind === "prove");
+  const fragments = request.operations.filter((op) => op.kind === "sql.exists" && op.mode);
+  expect(fragments).toHaveLength(4);
+  const actual = structuredClone(expected);
+  const entry = actual[0]!.operations[proof]!;
+  entry.result = { kind: "proof", value: true, steps: [] };
+  expect(
+    assessLevel1Result("sdk", bundle, expected, { id: "r", ok: true, requests: actual }),
+  ).not.toBeNull();
+  const skipped: TargetRequestResult[] = structuredClone(expected);
+  for (const [r, req] of bundle.requests.entries()) {
+    for (const [o, op] of req.operations.entries()) {
+      if (op.kind === "prove" || (op.kind === "sql.exists" && op.mode))
+        skipped[r]!.operations[o]!.result = { kind: "unsupported", reason: "execution failed" };
+    }
+  }
+  expect(
+    assessLevel1Result("sdk", bundle, expected, { id: "r", ok: true, requests: skipped }),
+  ).not.toBeNull();
+  for (const [r, req] of bundle.requests.entries()) {
+    for (const [o, op] of req.operations.entries()) {
+      if (op.kind === "prove" || (op.kind === "sql.exists" && op.mode))
+        skipped[r]!.operations[o]!.result = {
+          kind: "unsupported",
+          reason: op.kind === "prove" ? "prove-unsupported" : "paired-exists-unsupported",
+        };
+    }
+  }
+  expect(
+    assessLevel1Result("sdk", bundle, expected, { id: "r", ok: true, requests: skipped }),
+  ).toBeNull();
+  const mismatch = structuredClone(expected);
+  mismatch[0]!.operations.find((op) => op.id === fragments[0]!.id)!.result = {
+    kind: "tuples",
+    tuples: [],
+  };
+  const output = expected[0]!.operations.find((op) => op.id === fragments[0]!.id)!.result;
+  expect(output.kind === "tuples" && output.tuples.length > 0).toBe(true);
+  expect(crossOperationMismatch(bundle, mismatch)).not.toBeNull();
+});
+
+test("composes two fragments after host parameters and checks the returned offsets", async () => {
+  const { composeExistsFragments } = await import("../src/level1.js");
+  const op = campaignBundle("0", false, true).requests[0]!.operations.find(
+    (op) => op.kind === "sql.exists" && op.mode,
+  );
+  if (op?.kind !== "sql.exists") throw new Error("Missing paired operation");
+  const starts: number[] = [];
+  const compile = (action: string, startParameter: number) => {
+    starts.push(startParameter);
+    return {
+      sql: `$${startParameter}`,
+      parameters: [action],
+      startParameter,
+      nextParameter: startParameter + 1,
+    };
+  };
+  const result = composeExistsFragments(op, ["actor", "resource"], compile);
+  expect(starts).toEqual([3, 4]);
+  expect(result.parameters).toEqual(["actor", "resource", ...op.fragments!.map((f) => f.action)]);
+  expect(result.sql).toEqual(["$3", "$4"]);
+  expect(() =>
+    composeExistsFragments(op, ["host"], (action, start) => ({
+      ...compile(action, start),
+      sql: "$1",
+    })),
+  ).toThrow();
+  expect(() =>
+    composeExistsFragments(op, [], (action, start) => ({
+      ...compile(action, start),
+      nextParameter: start,
+    })),
+  ).toThrow();
 });

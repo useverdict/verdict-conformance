@@ -153,9 +153,18 @@ function result(
   values: Values,
 ): OperationResult {
   const decode = (id: number) => values.entries[id]!;
+  if (operation.kind === "prove") {
+    const terms = operation.terms.map((value) => values.id(value));
+    return {
+      kind: "boolean",
+      value: (relations.get(operation.relation ?? operation.predicate) ?? []).some(
+        (tuple) => tuple.length === terms.length && tuple.every((id, i) => id === terms[i]),
+      ),
+    };
+  }
   if (operation.kind === "query") {
     const tuples: GroundValue[][] = [];
-    for (const tuple of relations.get(operation.predicate) ?? []) {
+    for (const tuple of relations.get(operation.relation ?? operation.predicate) ?? []) {
       const free = new Map<string, number>();
       const matches = operation.args.every((arg, i) => {
         const id = tuple[i]!;
@@ -168,6 +177,27 @@ function result(
       if (matches) tuples.push([...free.values()].map(decode));
     }
     return { kind: "tuples", tuples: uniqueTuples(tuples) };
+  }
+  if (operation.kind === "sql.exists" && operation.pairs) {
+    const authorized = relations.get(authorization) ?? [];
+    return {
+      kind: "tuples",
+      tuples: uniqueTuples(
+        operation.pairs.map(([actor, resource]) => [
+          actor,
+          resource,
+          ...(operation.fragments ?? [{ action: operation.action }]).map((fragment) => {
+            const terms = [
+              values.id(actor),
+              values.id({ kind: "string", value: fragment.action }),
+              values.id(resource),
+            ];
+            const matches = (tuple: number[]) => terms.every((id, i) => tuple[i] === id);
+            return { kind: "bool" as const, value: authorized.some(matches) };
+          }),
+        ]),
+      ),
+    };
   }
   const actor = values.id(operation.actor);
   const action = values.id({ kind: "string", value: operation.action });

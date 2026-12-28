@@ -1,0 +1,1174 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "items",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "organization_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_items_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_items_organization_id",
+          "method": "btree",
+          "columns": ["organization_id"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "folder"
+          }
+        },
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000002"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "item"
+          }
+        },
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "folder"
+          }
+        },
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000004"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "item"
+          }
+        },
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000005"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "folder"
+          }
+        },
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000006"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "item"
+          }
+        },
+        {
+          "id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000007"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000097"
+          },
+          "kind": {
+            "kind": "string",
+            "value": "item"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "item_lineage",
+      "columns": [
+        {
+          "name": "descendant_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "ancestor_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_item_lineage_descendant_id",
+          "method": "btree",
+          "columns": ["descendant_id"]
+        },
+        {
+          "name": "idx_item_lineage_ancestor_id",
+          "method": "btree",
+          "columns": ["ancestor_id"]
+        }
+      ],
+      "rows": [
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000002"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000004"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000006"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000005"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000007"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000002"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000002"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000004"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000004"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000005"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000005"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000006"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000006"
+          }
+        },
+        {
+          "descendant_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000007"
+          },
+          "ancestor_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000007"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "item_shares",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_item_shares_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_item_shares_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_item_shares_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000091"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000092"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000093"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000003"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000095"
+          },
+          "role": {
+            "kind": "string",
+            "value": "viewer"
+          },
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000006"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000095"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000006"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "active_users",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_active_users_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000091"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000092"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "suspended_users",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_suspended_users_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000092"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "team_shares",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "team_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_team_shares_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_team_shares_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_team_shares_team_id",
+          "method": "btree",
+          "columns": ["team_id"]
+        }
+      ],
+      "rows": [
+        {
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          },
+          "role": {
+            "kind": "string",
+            "value": "viewer"
+          },
+          "team_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000081"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "team_roles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "team_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_team_roles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_team_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_team_roles_team_id",
+          "method": "btree",
+          "columns": ["team_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000091"
+          },
+          "role": {
+            "kind": "string",
+            "value": "member"
+          },
+          "team_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000081"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000091"
+          },
+          "role": {
+            "kind": "string",
+            "value": "lead"
+          },
+          "team_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000081"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "group_shares",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "group_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_group_shares_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_group_shares_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_group_shares_group_id",
+          "method": "btree",
+          "columns": ["group_id"]
+        }
+      ],
+      "rows": [
+        {
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000001"
+          },
+          "role": {
+            "kind": "string",
+            "value": "viewer"
+          },
+          "group_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000082"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "group_profiles",
+      "columns": [
+        {
+          "name": "profile_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "group_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_group_profiles_profile_id",
+          "method": "btree",
+          "columns": ["profile_id"]
+        },
+        {
+          "name": "idx_group_profiles_group_id",
+          "method": "btree",
+          "columns": ["group_id"]
+        }
+      ],
+      "rows": [
+        {
+          "profile_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000083"
+          },
+          "group_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000082"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "linked_profiles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "profile_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_linked_profiles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_linked_profiles_profile_id",
+          "method": "btree",
+          "columns": ["profile_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000091"
+          },
+          "profile_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000083"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "team_root_folders",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "team_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_team_root_folders_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_team_root_folders_team_id",
+          "method": "btree",
+          "columns": ["team_id"]
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "personal_root_folders",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_personal_root_folders_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_personal_root_folders_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "archive_root_folders",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_archive_root_folders_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_archive_root_folders_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        }
+      ],
+      "rows": []
+    },
+    {
+      "tableName": "module_root_folders",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "module",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "organization_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_module_root_folders_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_module_root_folders_module",
+          "method": "btree",
+          "columns": ["module"]
+        },
+        {
+          "name": "idx_module_root_folders_organization_id",
+          "method": "btree",
+          "columns": ["organization_id"]
+        }
+      ],
+      "rows": [
+        {
+          "item_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000005"
+          },
+          "module": {
+            "kind": "string",
+            "value": "projects"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "organization_roles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "organization_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_organization_roles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_organization_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_organization_roles_organization_id",
+          "method": "btree",
+          "columns": ["organization_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000091"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "organization_id": {
+            "kind": "string",
+            "value": "00000000-0000-0000-0000-000000000098"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "organization_system_folders",
+      "columns": [
+        {
+          "name": "item_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "organization_id",
+          "sqlType": "uuid",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_organization_system_folders_item_id",
+          "method": "btree",
+          "columns": ["item_id"]
+        },
+        {
+          "name": "idx_organization_system_folders_organization_id",
+          "method": "btree",
+          "columns": ["organization_id"]
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {
+        "org_id": {
+          "kind": "identity",
+          "entityType": "Organization",
+          "id": "00000000-0000-0000-0000-000000000098"
+        }
+      },
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "view",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Item",
+            "id": "00000000-0000-0000-0000-000000000004"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "edit",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Item",
+            "id": "00000000-0000-0000-0000-000000000004"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000092"
+          },
+          "action": "view",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Item",
+            "id": "00000000-0000-0000-0000-000000000004"
+          }
+        },
+        {
+          "id": "authorize_3",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "view",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Item",
+            "id": "00000000-0000-0000-0000-000000000007"
+          }
+        },
+        {
+          "id": "filter_4",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "view",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000001"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000002"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000003"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000004"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000005"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000006"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000007"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_5",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "view",
+          "resourceType": "Item"
+        },
+        {
+          "id": "sql_exists_6",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "view",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000001"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000002"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000003"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000004"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000005"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000006"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000007"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_7",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000091"
+          },
+          "action": "view",
+          "resourceType": "Item",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000001"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000002"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000003"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000004"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000005"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000006"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Item",
+              "id": "00000000-0000-0000-0000-000000000007"
+            }
+          ]
+        },
+        {
+          "id": "query_8",
+          "kind": "query",
+          "predicate": "known_folder",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Item",
+                "id": "00000000-0000-0000-0000-000000000001"
+              }
+            }
+          ]
+        },
+        {
+          "id": "query_9",
+          "kind": "query",
+          "predicate": "shared_with_both_roles",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Item",
+                "id": "00000000-0000-0000-0000-000000000006"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": true,
+    "authorize_2": false,
+    "authorize_3": false,
+    "query_8": true,
+    "query_9": true
+  }
+}

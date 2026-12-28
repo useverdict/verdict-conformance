@@ -32,6 +32,10 @@ const WHERE_COMP_OPS: Record<ComparisonOp, string> = {
  * Deterministically render a structured SemanticBundle AST into Verdict `.vd` policy syntax.
  */
 export function renderPolicyVd(bundle: SemanticBundle): string {
+  for (const predicate of bundle.declarations.predicates) {
+    if (predicate.argTypes.length < 1 || predicate.argTypes.length > 3)
+      throw new Error(`Invalid .vd predicate arity for ${predicate.name}`);
+  }
   const lines: string[] = [];
 
   if (bundle.level === "physical-sql") {

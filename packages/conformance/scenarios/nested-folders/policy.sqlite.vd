@@ -1,0 +1,38 @@
+@profile("authorization")
+@database("sqlite")
+
+// The same predicate name can be used with different table mappings
+// to represent a similar structural relationship
+
+@table("folders", parent_id: "text", id: "text")
+declare has_child(Folder, Folder);
+
+@table("documents", folder_id: "text", id: "text")
+declare has_child(Folder, Document);
+
+@table("folder_roles", user_id: "text", role: "text", folder_id: "text")
+declare has_role(User, string, Folder);
+
+has_permission(user: User, "read", resource) if
+  has_role(user, "viewer", resource);
+
+allow(actor, action, resource) if
+  has_permission(actor, action, resource);
+
+// Set up recursive folder hierarchy
+
+// Base case: a folder's direct child is a descendant
+has_descendant(folder: Folder, resource) if
+  has_child(folder, resource);
+
+// Recursive case: a parent inherits all descendants of its child
+has_descendant(parent: Folder, resource) if
+  has_child(parent, child: Folder) and
+  has_descendant(child, resource);
+
+// Propagate the `viewer` role from a folder to all of its descendants
+has_role(user, "viewer", resource) if
+  has_role(user, "viewer", folder: Folder) and
+  has_descendant(folder, resource);
+
+// Switch to Enumerate in the query panel to list every folder Alice can read.

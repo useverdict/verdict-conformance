@@ -791,10 +791,18 @@ func (w *Worker) EvaluateBundle(ctx context.Context, bundle SemanticBundle) ([]R
 		return nil, &WorkerError{Code: "BACKEND_ERROR", Message: err.Error()}
 	}
 
-	client, err := verdict.NewAuthorizationClient(verdict.Config{
-		Program: policyVd,
-		Backend: backend,
+	config := verdict.Config{Program: policyVd, Backend: backend}
+	var client *verdict.AuthorizationClient
+	var general *verdict.GeneralClient
+	// General policies can use allow and deny as ordinary predicates.
+	generalPredicate := slices.ContainsFunc(bundle.Declarations.Predicates, func(p PredicateDecl) bool {
+		return (p.Name == "allow" || p.Name == "deny") && len(p.ArgTypes) != 3
 	})
+	if generalPredicate || strings.Contains(policyVd, `@profile("general")`) {
+		general, err = verdict.NewGeneralClient(config)
+	} else {
+		client, err = verdict.NewAuthorizationClient(config)
+	}
 	if err != nil {
 		var engineErr *verdict.EngineError
 		if errors.As(err, &engineErr) && engineErr.Code == "unsupported" {
@@ -807,7 +815,13 @@ func (w *Worker) EvaluateBundle(ctx context.Context, bundle SemanticBundle) ([]R
 	}
 
 	if isLevel2 {
-		if err := client.VerifyTables(ctx); err != nil {
+		var verifier interface {
+			VerifyTables(context.Context, ...verdict.CallOption) error
+		} = client
+		if general != nil {
+			verifier = general
+		}
+		if err := verifier.VerifyTables(ctx); err != nil {
 			return nil, &WorkerError{
 				Code:    "VERIFY_TABLES_ERROR",
 				Message: fmt.Sprintf("VerifyTables failed: %v\n--- policy ---\n%s", err, policyVd),
@@ -836,7 +850,7 @@ func (w *Worker) EvaluateBundle(ctx context.Context, bundle SemanticBundle) ([]R
 
 	results := make([]RequestResult, 0, len(bundle.Requests))
 	for _, req := range bundle.Requests {
-		reqResult, execErr := w.executeRequest(ctx, client, inlineGen, bundle, req)
+		reqResult, execErr := w.executeRequest(ctx, client, general, inlineGen, bundle, req)
 		if execErr != nil {
 			return nil, &WorkerError{
 				Code:    "EXECUTION_ERROR",
@@ -948,6 +962,7 @@ func provisionLevel2Tables(ctx context.Context, exec sqlExecutor, schema string,
 func (w *Worker) executeRequest(
 	ctx context.Context,
 	client *verdict.AuthorizationClient,
+	general *verdict.GeneralClient,
 	inlineGen *sqlgen.Generator,
 	bundle SemanticBundle,
 	req BundleRequest,
@@ -973,7 +988,14 @@ func (w *Worker) executeRequest(
 	for _, op := range req.Operations {
 		var res OperationResult
 		var err error
-		if inlineGen != nil && (op.Kind == "sql.exists" || op.Kind == "sql.enumerate") {
+		if op.Kind == "prove" {
+			res = OperationResult{Kind: "unsupported", Reason: "prove-unsupported"}
+		} else if general != nil {
+			if op.Kind != "query" {
+				return RequestResult{}, fmt.Errorf("general profile requires a query")
+			}
+			res, err = w.executeQuery(ctx, general, op, callOpts)
+		} else if inlineGen != nil && (op.Kind == "sql.exists" || op.Kind == "sql.enumerate") {
 			res, err = executeInlineSQLOperation(ctx, w.exec, inlineGen, bundle, req, op)
 		} else {
 			res, err = w.executeOperation(ctx, client, bundle, op, callOpts, runtimeBindings, contextFacts)
@@ -1207,7 +1229,9 @@ func (w *Worker) executeSQLEnumerate(
 
 func (w *Worker) executeQuery(
 	ctx context.Context,
-	client *verdict.AuthorizationClient,
+	client interface {
+		Query(context.Context, verdict.Query, ...verdict.QueryOption) (verdict.QueryResult, error)
+	},
 	op BundleOperation,
 	callOpts []verdict.CallOption,
 ) (OperationResult, error) {

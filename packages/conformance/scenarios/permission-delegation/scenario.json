@@ -1,0 +1,510 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "household_members",
+      "columns": [
+        {
+          "name": "household_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "member_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_household_members_household_id",
+          "method": "btree",
+          "columns": ["household_id"]
+        },
+        {
+          "name": "idx_household_members_member_id",
+          "method": "btree",
+          "columns": ["member_id"]
+        }
+      ],
+      "rows": [
+        {
+          "household_id": {
+            "kind": "string",
+            "value": "home"
+          },
+          "member_id": {
+            "kind": "string",
+            "value": "alice"
+          }
+        },
+        {
+          "household_id": {
+            "kind": "string",
+            "value": "home"
+          },
+          "member_id": {
+            "kind": "string",
+            "value": "bob"
+          }
+        },
+        {
+          "household_id": {
+            "kind": "string",
+            "value": "other"
+          },
+          "member_id": {
+            "kind": "string",
+            "value": "carol"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "meetings",
+      "columns": [
+        {
+          "name": "meeting_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "household_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_meetings_meeting_id",
+          "method": "btree",
+          "columns": ["meeting_id"]
+        },
+        {
+          "name": "idx_meetings_household_id",
+          "method": "btree",
+          "columns": ["household_id"]
+        }
+      ],
+      "rows": [
+        {
+          "meeting_id": {
+            "kind": "string",
+            "value": "planning"
+          },
+          "household_id": {
+            "kind": "string",
+            "value": "home"
+          }
+        },
+        {
+          "meeting_id": {
+            "kind": "string",
+            "value": "retro"
+          },
+          "household_id": {
+            "kind": "string",
+            "value": "home"
+          }
+        },
+        {
+          "meeting_id": {
+            "kind": "string",
+            "value": "standup"
+          },
+          "household_id": {
+            "kind": "string",
+            "value": "other"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "tasks",
+      "columns": [
+        {
+          "name": "task_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "meeting_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_tasks_task_id",
+          "method": "btree",
+          "columns": ["task_id"]
+        },
+        {
+          "name": "idx_tasks_meeting_id",
+          "method": "btree",
+          "columns": ["meeting_id"]
+        }
+      ],
+      "rows": [
+        {
+          "task_id": {
+            "kind": "string",
+            "value": "agenda"
+          },
+          "meeting_id": {
+            "kind": "string",
+            "value": "planning"
+          }
+        },
+        {
+          "task_id": {
+            "kind": "string",
+            "value": "minutes"
+          },
+          "meeting_id": {
+            "kind": "string",
+            "value": "retro"
+          }
+        },
+        {
+          "task_id": {
+            "kind": "string",
+            "value": "checklist"
+          },
+          "meeting_id": {
+            "kind": "string",
+            "value": "standup"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "folder_admins",
+      "columns": [
+        {
+          "name": "actor",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "folder",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_folder_admins_actor",
+          "method": "btree",
+          "columns": ["actor"]
+        },
+        {
+          "name": "idx_folder_admins_folder",
+          "method": "btree",
+          "columns": ["folder"]
+        }
+      ],
+      "rows": [
+        {
+          "actor": {
+            "kind": "string",
+            "value": "alice"
+          },
+          "folder": {
+            "kind": "string",
+            "value": "team"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "folder_grants",
+      "columns": [
+        {
+          "name": "actor",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "folder",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_folder_grants_actor",
+          "method": "btree",
+          "columns": ["actor"]
+        },
+        {
+          "name": "idx_folder_grants_folder",
+          "method": "btree",
+          "columns": ["folder"]
+        }
+      ],
+      "rows": [
+        {
+          "actor": {
+            "kind": "string",
+            "value": "bob"
+          },
+          "folder": {
+            "kind": "string",
+            "value": "root"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "folder_parents",
+      "columns": [
+        {
+          "name": "child",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "parent",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_folder_parents_child",
+          "method": "btree",
+          "columns": ["child"]
+        },
+        {
+          "name": "idx_folder_parents_parent",
+          "method": "btree",
+          "columns": ["parent"]
+        }
+      ],
+      "rows": [
+        {
+          "child": {
+            "kind": "string",
+            "value": "child"
+          },
+          "parent": {
+            "kind": "string",
+            "value": "root"
+          }
+        },
+        {
+          "child": {
+            "kind": "string",
+            "value": "grandchild"
+          },
+          "parent": {
+            "kind": "string",
+            "value": "child"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Task",
+            "id": "agenda"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Task",
+            "id": "agenda"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "write",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "team"
+          }
+        },
+        {
+          "id": "authorize_3",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "write",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "team"
+          }
+        },
+        {
+          "id": "authorize_4",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "grandchild"
+          }
+        },
+        {
+          "id": "filter_5",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "root"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "child"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "grandchild"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_6",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resourceType": "Folder"
+        },
+        {
+          "id": "sql_exists_7",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "root"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "child"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "grandchild"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_8",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resourceType": "Folder",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "root"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "child"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "grandchild"
+            }
+          ]
+        },
+        {
+          "id": "query_9",
+          "kind": "query",
+          "predicate": "parent",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Folder",
+                "id": "child"
+              }
+            },
+            {
+              "free": "ancestor"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": false,
+    "authorize_2": true,
+    "authorize_3": false,
+    "authorize_4": true
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "repo_members",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "repo_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_repo_members_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_repo_members_repo_id",
+          "method": "btree",
+          "columns": ["repo_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "repo_id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "repo_id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "pull_requests",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "repo_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "author_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_pull_requests_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_pull_requests_repo_id",
+          "method": "btree",
+          "columns": ["repo_id"]
+        },
+        {
+          "name": "idx_pull_requests_author_id",
+          "method": "btree",
+          "columns": ["author_id"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "PullRequest",
+            "id": "pr_42"
+          },
+          "repo_id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          },
+          "author_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          }
+        },
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "PullRequest",
+            "id": "pr_orphan"
+          },
+          "repo_id": {
+            "kind": "identity",
+            "entityType": "Repository",
+            "id": "api"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "approve",
+          "resource": {
+            "kind": "identity",
+            "entityType": "PullRequest",
+            "id": "pr_42"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "approve",
+          "resource": {
+            "kind": "identity",
+            "entityType": "PullRequest",
+            "id": "pr_42"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "approve",
+          "resource": {
+            "kind": "identity",
+            "entityType": "PullRequest",
+            "id": "pr_orphan"
+          }
+        },
+        {
+          "id": "filter_3",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "approve",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "PullRequest",
+              "id": "pr_42"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_4",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "approve",
+          "resourceType": "PullRequest"
+        },
+        {
+          "id": "sql_exists_5",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "approve",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "PullRequest",
+              "id": "pr_42"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_6",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "approve",
+          "resourceType": "PullRequest",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "PullRequest",
+              "id": "pr_42"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": false,
+    "authorize_1": true,
+    "authorize_2": false
+  }
+}

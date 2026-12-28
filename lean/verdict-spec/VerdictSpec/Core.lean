@@ -55,7 +55,12 @@ def saturate (lower : List Fact) (rules : List GroundRule) :
 def headUniverse (rules : List GroundRule) : List Fact :=
   unique (rules.map GroundRule.head)
 
+def possibleRules (lower : List Fact) (rules : List GroundRule) : List GroundRule :=
+  let heads := unique (rules.map fun r => r.head.predicate)
+  rules.filter fun r => r.positive.all fun p => heads.contains p.predicate || present lower p
+
 def evalStratum (lower : List Fact) (rules : List GroundRule) : List Fact :=
+  let rules := possibleRules lower rules
   let pending := (headUniverse rules).filter (fun f => !lower.contains f)
   saturate lower rules pending.length lower pending
 

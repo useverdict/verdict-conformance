@@ -1,0 +1,37 @@
+@profile("authorization")
+@database("sqlite")
+
+@table("workspace_roles", user_id: "text", role: "text", workspace_id: "text")
+declare has_role(User, string, Workspace);
+
+@table("documents", id: "text", workspace_id: "text")
+declare in_workspace(Document, Workspace);
+
+// You can mix `@table`-backed facts with rules that derive the same predicate.
+// Here, we derive `has_role` from another `has_role`, modeling cascading roles.
+has_role(user: User, "editor", workspace: Workspace) if
+  has_role(user, "admin", workspace);
+
+has_role(user: User, "viewer", workspace: Workspace) if
+  has_role(user, "editor", workspace);
+
+// `has_permission` is derived purely from rules, so it needs no `declare`.
+// `has_role` and `has_permission` are just a modeling convention, they're not built in.
+has_permission(user: User, "read", doc: Document) if
+  in_workspace(doc, workspace: Workspace) and
+  has_role(user, "viewer", workspace);
+
+has_permission(user: User, "edit", doc: Document) if
+  in_workspace(doc, workspace: Workspace) and
+  has_role(user, "editor", workspace);
+
+has_permission(user: User, "delete", doc: Document) if
+  in_workspace(doc, workspace: Workspace) and
+  has_role(user, "admin", workspace);
+
+// A common pattern is to use `has_permission` as a shared primitive and wire it directly to `allow`.
+// Untyped arguments match any type, and the `has_permission` rules apply when real term values match their declared types.
+allow(actor, action, resource) if
+  has_permission(actor, action, resource);
+
+// Try changing Action to "delete" (narrows to admins only) or switching to Filter WHERE.

@@ -561,3 +561,81 @@ test("shrinks a large multi-request bundle exposing stale second-request $global
     expect(() => validateSemanticBundle(shrunk.bundle)).not.toThrow();
   }
 });
+
+test("samples bounded Horn lineage and indexed native and mixed storage", () => {
+  const profiles = new Set<string>();
+  const denyCounts = new Set<boolean>();
+  const lengths = new Set<number>();
+  for (let i = 0; i < 100; i++) {
+    const bundle = generateBundle({
+      seed: String(i),
+      level: "physical-sql",
+      dialect: "pg",
+      mappedTimestamptzInt: true,
+    });
+    expect(
+      bundle.declarations.predicates.every((p) => p.argTypes.length >= 1 && p.argTypes.length <= 3),
+    ).toBe(true);
+    const types = new Set<string>();
+    for (const mapping of bundle.declarations.tables) {
+      const table = bundle.physicalTables.find((t) => t.tableName === mapping.tableName)!;
+      for (const col of mapping.columns) {
+        expect(
+          table.indexes?.some((idx) => idx.method === "btree" && idx.columns[0] === col.column),
+        ).toBe(true);
+        if (bundle.declarations.entities.includes(col.termType)) {
+          const type = table.columns.find((c) => c.name === col.column)!.sqlType;
+          types.add(type);
+          expect(["text", "uuid"]).toContain(type);
+        }
+      }
+    }
+    profiles.add(types.size === 1 ? [...types][0]! : "mixed");
+    const rules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
+    const conditions = rules.flatMap((r) => collectConditions(r.body));
+    if (conditions.every((c) => c.kind === "atom" || c.kind === "and")) {
+      denyCounts.add(bundle.rules.denies.length > 0);
+      expect(
+        rules.some(
+          (r) =>
+            r.head.predicate === "has_role" &&
+            r.head.terms.length === 3 &&
+            collectConditions(r.body).some(
+              (c) => c.kind === "atom" && c.predicate === "has_ancestor",
+            ),
+        ),
+      ).toBe(true);
+    }
+    for (const c of conditions)
+      if (c.kind === "or" && c.items.every((item) => item.kind === "cmp"))
+        lengths.add(c.items.length);
+  }
+  expect(profiles).toEqual(new Set(["uuid", "text", "mixed"]));
+  expect(denyCounts.size).toBe(2);
+  expect(lengths).toEqual(new Set([2, 3, 4, 5, 6]));
+});
+
+test("bigint storage uses homogeneous integer columns and text entities", () => {
+  let integerColumns = 0;
+  for (let i = 0; i < 30; i++) {
+    const bundle = generateBundle({
+      seed: "bigint-" + i,
+      level: "physical-sql",
+      dialect: "pg",
+      storageProfile: "bigint",
+      mappedTimestamptzInt: true,
+    });
+    for (const table of bundle.physicalTables) {
+      expect(table.columns.map((c) => c.sqlType)).not.toContain("integer");
+      const mapping = bundle.declarations.tables.find((t) => t.tableName === table.tableName)!;
+      for (const col of mapping.columns) {
+        const type = table.columns.find((c) => c.name === col.column)!.sqlType;
+        if (col.termType === "int") {
+          integerColumns++;
+          expect(type).toBe("bigint");
+        } else if (bundle.declarations.entities.includes(col.termType)) expect(type).toBe("text");
+      }
+    }
+  }
+  expect(integerColumns).toBeGreaterThan(0);
+});

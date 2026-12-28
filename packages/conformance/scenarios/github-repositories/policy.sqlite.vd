@@ -1,0 +1,39 @@
+@profile("authorization")
+@database("sqlite")
+
+// Putting a literal like `"public"` in `declare` restricts the mapped rows to that exact value.
+@table("repositories", id: "text", visibility: "text")
+declare repo_visibility(Repository, "public");
+
+@table("team_members", user_id: "text", team_id: "text")
+declare is_member(User, Team);
+
+// The same predicate name can map different types from separate tables.
+@table("team_repo_roles", team_id: "text", role: "text", repo_id: "text")
+declare has_role(Team, string, Repository);
+
+@table("repo_roles", user_id: "text", role: "text", repo_id: "text")
+declare has_role(User, string, Repository);
+
+// Because `user` has no condition after `if`, any `User` caller can read a public repository.
+allow(user: User, "read", repo: Repository) if
+  repo_visibility(repo, "public");
+
+allow(user: User, action: string, repo: Repository) if
+  has_role(user, role: string, repo) and
+  role_grants_permission(role, action);
+
+// Inherit repository roles granted to a user's team.
+has_role(user: User, role: string, repo: Repository) if
+  is_member(user, team: Team) and
+  has_role(team, role, repo);
+
+// Fixed lookup facts live in the policy itself (shared with every test) and need no `@table` or `declare`.
+role_grants_permission("triage", "read");
+role_grants_permission("write", "read");
+role_grants_permission("write", "push");
+role_grants_permission("admin", "read");
+role_grants_permission("admin", "push");
+role_grants_permission("admin", "delete");
+
+// Try changing Action to "push" or "delete" (drops the public-repo check) or switching to Enumerate.
