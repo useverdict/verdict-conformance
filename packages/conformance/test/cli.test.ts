@@ -1,4 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
@@ -81,8 +83,14 @@ test("repeatable AOT commands evaluate both compilation modes", () => {
   const script = `import { evaluateBundle } from ${JSON.stringify(oracle)}; let input = ""; for await (const chunk of process.stdin) input += chunk; const responses = input.trim().split("\\n").map(line => { const {id, bundle} = JSON.parse(line); return {id, ok:true, requests:evaluateBundle(bundle)}; }); console.log(JSON.stringify(["specialized","shared"].map(mode => ({mode,responses}))));`;
   const aot = `${process.execPath} --input-type=module -e '${script}'`;
   const worker = `${process.execPath} ${resolve(import.meta.dirname, "../../oracle/dist/cli.js")} --stdio`;
-  const summary = JSON.parse(
-    execFileSync(
+  const dir = mkdtempSync(resolve(tmpdir(), "baseline-"));
+  const baseline = resolve(dir, "baseline.json");
+  const entries = [
+    { target: "worker-1", seed_or_scenario: "level1-11" },
+    { target: "a-shared", seed_or_scenario: "level1-aot-12" },
+  ].map((entry) => ({ ...entry, suite: "level1", check_id: "error/EVALUATION_ERROR" }));
+  const run = (...flags: string[]) =>
+    spawnSync(
       process.execPath,
       [
         cli,
@@ -98,13 +106,45 @@ test("repeatable AOT commands evaluate both compilation modes", () => {
         "--aot-seeds",
         "2",
         "--json",
+        ...flags,
       ],
       { encoding: "utf8", env: { ...process.env, PATH: "" } },
-    ),
-  );
-  for (const name of ["a-specialized", "a-shared", "b-specialized", "b-shared"])
-    expect(summary.scores[name].passed).toBe(2);
+    );
+  try {
+    writeFileSync(baseline, JSON.stringify(entries));
+    const smoke = run("--baseline", baseline);
+    expect(smoke.status).toBe(0);
+    const summary = JSON.parse(smoke.stdout);
+    expect(summary).toMatchObject({ completed: 1, aotRequested: 2 });
+    for (const name of ["a-specialized", "a-shared", "b-specialized", "b-shared"])
+      expect(summary.scores[name].passed).toBe(2);
+    const full = run("--baseline", baseline, "--replay-baseline");
+    expect(full.status).toBe(1);
+    const replay = JSON.parse(full.stdout);
+    expect(replay).toMatchObject({ completed: 2, aotRequested: 3, fatal: true });
+    expect(replay.issues).toEqual(
+      entries.map((entry) => "Unevaluated baseline " + JSON.stringify(entry)),
+    );
+    writeFileSync(baseline, JSON.stringify([{ ...entries[0], seed_or_scenario: "level1-0" }]));
+    expect(JSON.parse(run("--baseline", baseline).stdout).issues).toEqual([
+      expect.stringContaining("error/EVALUATION_ERROR"),
+    ]);
+    writeFileSync(baseline, JSON.stringify([...entries, entries[0]]));
+    expect(run("--baseline", baseline).stderr).toContain("Duplicate baseline entry");
+    writeFileSync(baseline, JSON.stringify([...entries, { ...entries[0], target: "" }]));
+    expect(run("--baseline", baseline).stderr).toContain("Invalid baseline entry");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 30000);
+
+test("baseline replay requires a baseline", () => {
+  const result = spawnSync(process.execPath, [cli, "level2", "--replay-baseline"], {
+    encoding: "utf8",
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("--replay-baseline requires --baseline");
+});
 
 test("rejects missing reproducer workers and incompatible mapped dialects", async () => {
   const { runReproducers } = await import("../src/reproducers.js");

@@ -36,7 +36,7 @@ test.skipIf(!process.env.VERDICT_TEST_POSTGRES_URL)(
       workers: 1,
     });
     expect(l2.fatal).toBe(false);
-    expect(l2.completed).toBeGreaterThanOrEqual(2);
+    expect(l2.completed).toBe(2);
     expect(l2.scores["postgres-mapped"].passed + l2.scores["postgres-mapped"].skipped).toBe(
       l2.completed - 1,
     );

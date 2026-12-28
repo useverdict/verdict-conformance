@@ -122,6 +122,7 @@ pnpm fuzz:triad --seeds 200
 (cd runners/go && CGO_ENABLED=0 go build -o ./bin/verdict-go-worker .)
 
 # Level 1: pure deductive logic: Go and TypeScript against Lean
+# Add --replay-baseline to expand ordinary/AOT seed sets and require every scoped baseline entry to be observed (enabled in CI on main only)
 pnpm fuzz:level1 --seeds 20 --aot-seeds 2 --baseline conformance-baseline.json
 
 # Level 2: physical PostgreSQL and SQLite schemas, NULLs, duplicates, AOT, and SQL inlining

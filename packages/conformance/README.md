@@ -47,13 +47,13 @@ In legacy `level1` and `level2` runs (without gate flags), a discrepancy causes 
 
 ## Commands
 
-| Command       | Purpose                                                                                       | Key options                                                                                                                                                                                                                     |
-| ------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `level1`      | Compare deductive evaluation (`authorize`, `enumerate`, `filter`, `query`) against the oracle | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--seeds` (`200`), `--aot-seeds`, `--workers`, `--batch-size`, `--strict`, `--baseline PATH`, `--manifest PATH`, `--require-telemetry` |
-| `level2`      | Compare mapped physical SQL tables (`@table`, `@where`, `sql.exists`, `sql.enumerate`)        | Same options as `level1`                                                                                                                                                                                                        |
-| `scenarios`   | Run the 19 committed `.vd` scenarios (38 `pg` and `sqlite` variants) in strict gate mode      | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--workers`, `--batch-size`, `--baseline PATH`, `--manifest PATH`, `--require-telemetry`, `--json`                                     |
-| `negative`    | Mutate policies and host-SQL templates; fail on unhandled crashes, panics, or timeouts        | `--worker [name=]cmd`, `--seeds` (`1000`), `--timeout-ms` (`5000`), `--strict`, `--out-dir`, `--json`                                                                                                                           |
-| `reproducers` | Verify bundled historical regression fixtures (`go`, `ts`, or both when `--suite` is omitted) | `--suite go\|ts`, `--worker [name=]cmd`, `--negative-worker [name=]cmd`                                                                                                                                                         |
+| Command       | Purpose                                                                                       | Key options                                                                                                                                                                                                                                          |
+| ------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `level1`      | Compare deductive evaluation (`authorize`, `enumerate`, `filter`, `query`) against the oracle | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--seeds` (`200`), `--aot-seeds`, `--workers`, `--batch-size`, `--strict`, `--baseline PATH`, `--replay-baseline`, `--manifest PATH`, `--require-telemetry` |
+| `level2`      | Compare mapped physical SQL tables (`@table`, `@where`, `sql.exists`, `sql.enumerate`)        | Same options as `level1`                                                                                                                                                                                                                             |
+| `scenarios`   | Run the 19 committed `.vd` scenarios (38 `pg` and `sqlite` variants) in strict gate mode      | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--workers`, `--batch-size`, `--baseline PATH`, `--replay-baseline`, `--manifest PATH`, `--require-telemetry`, `--json`                                     |
+| `negative`    | Mutate policies and host-SQL templates; fail on unhandled crashes, panics, or timeouts        | `--worker [name=]cmd`, `--seeds` (`1000`), `--timeout-ms` (`5000`), `--strict`, `--out-dir`, `--json`                                                                                                                                                |
+| `reproducers` | Verify bundled historical regression fixtures (`go`, `ts`, or both when `--suite` is omitted) | `--suite go\|ts`, `--worker [name=]cmd`, `--negative-worker [name=]cmd`                                                                                                                                                                              |
 
 ## SQL telemetry, gates, and baseline enforcement
 
@@ -139,11 +139,17 @@ Each entry must be unique and specify non-empty strings for `target`, `suite`, `
 
 - `message` (optional): Non-empty string allowed only when `check_id` starts with `error/`. Matches the exact first line of the worker diagnostic (`detail.split("\n", 1)[0]`), so a different diagnostic under the same error code fails the baseline.
 
-Gate mode enforces an exact match between observed failures and baseline entries for the active suite and targets:
+By default, `--baseline` validates the entire baseline file up front, then checks both directions for evaluated `(target, seed)` pairs in the active suite:
 
 - **New failure:** A failing check without a baseline entry, or an `error/*` failure whose first diagnostic line disagrees with `message`, fails the run.
-- **Stale baseline:** A passing check that still appears in the baseline fails the run so fixed issues are removed immediately.
-- **Unevaluated baseline:** Any matching baseline entry not observed during the run fails at completion. Baseline seeds are automatically added to the run's replay set for `level1` and `level2` so entries outside `--seeds` are still verified.
+- **Stale baseline:** A passing check on an evaluated `(target, seed)` pair that still appears in the baseline fails the run so fixed issues are removed immediately.
+- **Scoped seed sets by default:** Baseline entries for unevaluated `(target, seed)` pairs outside `--seeds` or `--aot-seeds` are neither replayed nor reported as missing unless `--replay-baseline` is enabled.
+
+Pass `--replay-baseline` (or `replayBaseline: true` on `GateOptions`) to enforce full baseline replay and completion:
+
+- **Requires `--baseline`:** Passing `--replay-baseline` without `--baseline` exits with an error.
+- **Seed-set expansion (`level1`, `level2`):** Expands both ordinary and AOT seed sets with all matching scoped baseline seeds and requires every scoped baseline entry to be observed at completion.
+- **Strict completion (`scenarios`):** `scenarios` accepts `--replay-baseline` to require every scoped baseline entry to be observed at completion without altering the fixed scenario corpus.
 
 ### Check IDs
 
@@ -214,6 +220,7 @@ const summary = await runScenarios({
   ],
   manifest: "./conformance-manifest.json",
   baseline: "./conformance-baseline.json",
+  replayBaseline: true,
   requireTelemetry: true,
 });
 

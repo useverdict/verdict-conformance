@@ -1,3 +1,4 @@
+import type { GateOptions } from "@useverdict/conformance";
 import {
   Gates,
   replaySeeds,
@@ -44,9 +45,7 @@ export type Level2Engine = (typeof ENGINES)[number];
 
 type Score = CampaignScore & { elapsedMs: number; skipReasons: Record<string, number> };
 
-export type Level2Options = {
-  baseline?: string;
-  manifest?: string;
+export type Level2Options = GateOptions & {
   sdk?: SdkFilter;
   /** PostgreSQL Level 2 seeds (`core-mapped-pg`), default 5,000. */
   pgSeeds?: number;
@@ -157,21 +156,20 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
         dialect,
         [...names, ...(dialect === "pg" ? aotNames : [])],
         options,
+        !options.sdk || options.sdk === "all",
       );
       gates.set(dialect, gate);
+      if (!options.replayBaseline) continue;
       const existing = tasks.filter((t) => t.dialect === dialect).map((t) => t.seed);
       for (const seed of replaySeeds(gate.entries, suite, names, existing, false).slice(
         existing.length,
       ))
         tasks.push({ seed, dialect });
     }
-  const aotIds = replaySeeds(
-    gates.get("pg")?.entries ?? [],
-    "level2-pg",
-    aotNames,
-    Array.from({ length: aotSeeds }, (_, i) => prefix + "-aot-" + i),
-    true,
-  );
+  const aot = Array.from({ length: aotSeeds }, (_, i) => prefix + "-aot-" + i);
+  const aotIds = options.replayBaseline
+    ? replaySeeds(gates.get("pg")?.entries ?? [], "level2-pg", aotNames, aot, true)
+    : aot;
   const recorded = new Set<string>();
   const pendingReproducers = new Map<string, Promise<void>>();
   let fatal = false;
