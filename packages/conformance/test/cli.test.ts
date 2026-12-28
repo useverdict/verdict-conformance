@@ -1,15 +1,15 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
 const cli = resolve(import.meta.dirname, "../dist/cli.js");
 
-test("portable CLI advertises all four campaigns", () => {
+test("portable CLI advertises all five campaigns", () => {
   const help = execFileSync(process.execPath, [cli, "--help"], {
     encoding: "utf8",
     env: { ...process.env, PATH: "" },
   });
-  for (const command of ["level1", "level2", "negative", "reproducers"])
+  for (const command of ["level1", "level2", "negative", "reproducers", "scenarios"])
     expect(help).toContain(command);
 });
 
@@ -153,4 +153,28 @@ test("marks a worker that skips every seed fatal", async () => {
   });
   expect(result.fatal).toBe(true);
   expect(result.scores["postgres-mapped"]?.signatures["all-seeds-skipped"]).toBe(1);
+});
+
+test("Level 1 selects the SQLite analyzer and rejects invalid dialects", () => {
+  const worker = `${process.execPath} -e 'require("node:readline").createInterface({input:process.stdin}).on("line", line => {const {id,bundle}=JSON.parse(line);console.log(JSON.stringify({id,ok:true,requests:bundle.requests.map(r=>({id:r.id,operations:r.operations.map(op=>({id:op.id,result:{kind:"boolean",value:false},telemetry:{sql:["SELECT ?1"],paramCount:1}}))}))}));})'`;
+  const run = (dialect: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        cli,
+        "level1",
+        "--worker",
+        worker,
+        "--seeds",
+        "1",
+        "--dialect",
+        dialect,
+        "--require-telemetry",
+      ],
+      { encoding: "utf8" },
+    );
+  const sqlite = JSON.parse(run("sqlite").stdout);
+  expect(Object.keys(sqlite.vectors["worker-1"]).length).toBeGreaterThan(0);
+  expect(run("").stderr).toContain("Invalid dialect");
+  expect(run("invalid").stderr).toContain("Invalid dialect");
 });

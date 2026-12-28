@@ -9,7 +9,13 @@ import { BundleWorker, evaluateAotBatch, evaluateTarget } from "./worker.js";
 import type { WorkerCommand, TargetRequestResult, TargetWorkerResponse } from "./worker.js";
 import { shrinkBundle } from "./shrinker.js";
 
-export type CampaignOptions = {
+import { Gates, replaySeeds } from "./gates.js";
+import type { GateOptions } from "./gates.js";
+import { scenarios } from "./scenarios.js";
+import type { Dialect } from "./shape.js";
+
+export type CampaignOptions = GateOptions & {
+  dialect?: Dialect;
   workers: WorkerCommand[];
   aotWorkers?: WorkerCommand[];
   seeds?: number;
@@ -54,10 +60,21 @@ export function runLevel2Campaign(options: CampaignOptions & { dialect?: "pg" | 
   );
 }
 
+export function runScenarios(options: CampaignOptions) {
+  const corpus = scenarios(options.dialect ?? "pg");
+  return runCampaign(
+    { ...options, seeds: corpus.length },
+    "scenarios",
+    (seed) => corpus.find((b) => b.seed === seed)!,
+    corpus.map((b) => b.seed),
+  );
+}
+
 async function runCampaign(
   options: CampaignOptions,
-  level: "level1" | "level2",
+  level: "level1" | "level2" | "scenarios",
   generate: (seed: string) => SemanticBundle,
+  scenarioIds?: string[],
 ) {
   const seeds = options.seeds ?? 200;
   const aotSeeds = options.aotSeeds ?? (options.aotWorkers?.length ? Math.min(seeds, 250) : 0);
@@ -78,6 +95,31 @@ async function runCampaign(
   ];
   if (new Set(names).size !== names.length) throw new Error("Duplicate worker name");
   const prefix = options.seedPrefix ?? level;
+  const dialect = options.dialect ?? "pg";
+  const suite = level === "level1" ? level : level + "-" + dialect;
+  const gates =
+    level === "scenarios" || options.baseline || options.manifest || options.requireTelemetry
+      ? new Gates(suite, dialect, names, options)
+      : undefined;
+  const ordinary = scenarioIds ?? Array.from({ length: seeds }, (_, i) => prefix + "-" + i);
+  const aot =
+    level === "scenarios" && aotSeeds
+      ? ordinary
+      : Array.from({ length: aotSeeds }, (_, i) => prefix + "-aot-" + i);
+  const ids =
+    gates && level !== "scenarios"
+      ? replaySeeds(
+          gates.entries,
+          suite,
+          options.workers.map((w) => w.name),
+          ordinary,
+          false,
+        )
+      : ordinary;
+  const aotIds =
+    gates && level !== "scenarios"
+      ? replaySeeds(gates.entries, suite, names.slice(options.workers.length), aot, true)
+      : aot;
   const started = performance.now();
   const scores: Record<string, Score> = Object.create(null);
   const scoreFor = (name: string): Score =>
@@ -106,6 +148,14 @@ async function runCampaign(
     evaluate: (candidate: SemanticBundle) => Promise<TargetWorkerResponse>,
   ) {
     const score = scoreFor(name);
+    if (gates) {
+      const status = gates.evaluate(name, bundle, response, expected);
+      if (name === "go-sqlgen-inline" && (status === "partial" || status === "passed"))
+        recordPassingResult(score, name, bundle, response);
+      else if (status === "baselined") score.skipped++;
+      else score[status]++;
+      return;
+    }
     if (
       level === "level2" &&
       !response.ok &&
@@ -159,9 +209,9 @@ async function runCampaign(
       while (!fatal) {
         const start = cursor;
         cursor += batchSize;
-        if (start >= seeds) break;
-        for (let i = start; i < Math.min(seeds, start + batchSize); i++) {
-          const bundle = generate(prefix + "-" + i);
+        if (start >= ids.length) break;
+        for (let i = start; i < Math.min(ids.length, start + batchSize); i++) {
+          const bundle = generate(ids[i]!);
           const expected = evaluateBundle(bundle);
           const responses = await Promise.all(
             workers.map((worker) => evaluateTarget(worker, bundle)),
@@ -180,11 +230,11 @@ async function runCampaign(
     }
   }
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, Math.ceil(seeds / batchSize)) }, loop),
+    Array.from({ length: Math.min(concurrency, Math.ceil(ids.length / batchSize)) }, loop),
   );
   const reachedAot = !fatal;
-  if (!fatal && aotSeeds) {
-    const bundles = Array.from({ length: aotSeeds }, (_, i) => generate(prefix + "-aot-" + i));
+  if (!fatal && aotIds.length) {
+    const bundles = aotIds.map((seed) => generate(seed));
     const expected = bundles.map(evaluateBundle);
     for (const command of options.aotWorkers ?? []) {
       for (const result of await evaluateAotBatch(bundles, command)) {
@@ -206,7 +256,7 @@ async function runCampaign(
     }
   }
   const required = options.workers.map((worker) => worker.name);
-  if (reachedAot && aotSeeds)
+  if (reachedAot && aotIds.length)
     required.push(
       ...(options.aotWorkers ?? []).flatMap((worker) => [
         worker.name + "-specialized",
@@ -215,19 +265,20 @@ async function runCampaign(
     );
   for (const name of required) {
     const score = scoreFor(name);
-    if (score.passed + score.partial + score.failed === 0) {
+    if (!gates && score.passed + score.partial + score.failed === 0) {
       score.signatures["all-seeds-skipped"] = 1;
       console.error(name + ": all-seeds-skipped");
       fatal = true;
     }
   }
   return {
-    requested: seeds,
+    requested: ids.length,
     completed,
-    aotRequested: aotSeeds,
+    aotRequested: aotIds.length,
     scores,
     elapsedMs: performance.now() - started,
     fatal,
+    ...gates?.finish(),
   };
 }
 

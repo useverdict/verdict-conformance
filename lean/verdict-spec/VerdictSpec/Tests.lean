@@ -30,6 +30,8 @@ private def recursiveRules : List RuleAst :=
                   [("id", some (.string "b")), ("enabled", none)]], []⟩] [] ==
     [⟨"member", [.identity "User" "a"]⟩]
 
+#guard coerce ["User"] "User" (.int 42) == .int 42
+
 #guard canonicalValues [.identity "Doc" "z", .string "😀", .int 9223372036854775807,
     .timestamptz 2, .bool true, .int (-9223372036854775808), .string "",
     .timestamptz (-1), .bool false, .bool false] ==

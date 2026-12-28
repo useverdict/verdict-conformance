@@ -149,8 +149,40 @@ theorem saturate_closed (lower : List Fact) (rules : List GroundRule)
           · exact Or.inl (List.mem_cons.mpr (Or.inl he))
           · exact Or.inr (List.mem_filter.mpr ⟨hp, by simpa using he⟩)
 
-theorem evalStratum_correct (lower : List Fact) (rules : List GroundRule) (f : Fact) :
-    f ∈ evalStratum lower rules ↔ Derives (· ∈ lower) rules f := by
+private theorem possibleRules_correct (lower : List Fact) (rules : List GroundRule) (f : Fact) :
+    Derives (· ∈ lower) (possibleRules lower rules) f ↔ Derives (· ∈ lower) rules f := by
+  constructor
+  · intro h
+    induction h with
+    | base fact h => exact .base fact h
+    | rule r hr witness hm _ neg ih =>
+      exact .rule r (List.mem_filter.mp hr).1 witness hm ih neg
+  · intro h
+    induction h with
+    | base fact h => exact .base fact h
+    | rule r hr witness hm premises neg ih =>
+      apply Derives.rule r _ witness hm ih neg
+      apply List.mem_filter.mpr
+      refine ⟨hr, List.all_eq_true.mpr ?_⟩
+      intro p hp
+      simp only [Bool.or_eq_true]
+      have source : ∀ fact, Derives (· ∈ lower) rules fact →
+          fact ∈ lower ∨ fact.predicate ∈ (rules.map fun s => s.head.predicate) := by
+        intro fact derived
+        cases derived with
+        | base _ h => exact Or.inl h
+        | rule s hs => exact Or.inr (List.mem_map_of_mem _ hs)
+      rcases source _ (premises p hp) with h | h
+      · exact Or.inr (List.any_eq_true.mpr ⟨witness p, h, hm p hp⟩)
+      · apply Or.inl
+        have he := hm p hp
+        simp [Pattern.matches] at he
+        simp [he.1, h]
+
+theorem evalStratum_correct (lower : List Fact) (original : List GroundRule) (f : Fact) :
+    f ∈ evalStratum lower original ↔ Derives (· ∈ lower) original f := by
+  let rules := possibleRules lower original
+  rw [← possibleRules_correct lower original f]
   let pending := (headUniverse rules).filter (fun f => !lower.contains f)
   have cover : ∀ r ∈ rules, r.head ∈ lower ∨ r.head ∈ pending := by
     intro r hr
@@ -1195,5 +1227,194 @@ theorem evalCore_success_source_correct (rules : List RuleAst) (facts : List Fac
   · simp [evalCore, elaborate, safe] at h
     change Except.error _ = Except.ok _ at h
     contradiction
+
+def PositiveInstance (globals : Bindings) (domain : List GroundValue) (rule : RuleAst) (ground : GroundRule) : Prop :=
+  ∃ branch ∈ ruleBranches rule, (∀ lit ∈ branch, ∃ p ts, lit = .atom p ts) ∧
+    ∃ bindings ∈ assignments domain (branchVars rule branch),
+      instantiate globals rule branch bindings = some ground ∧ ground.negative = []
+
+def GroundedStep (globals : Bindings) (rules : List RuleAst) (base known : List Fact)
+    (step : Fact) : Prop :=
+  step ∈ base ∨ ∃ rule ∈ rules, ∃ ground, PositiveInstance globals (activeDomain rules base globals) rule ground ∧
+    ground.head = step ∧ ∀ p ∈ ground.positive, ∃ f ∈ known, p.matches f = true
+
+def GroundedSteps (globals : Bindings) (rules : List RuleAst) (base known : List Fact) :
+    List Fact → Prop
+  | [] => True
+  | step :: rest => GroundedStep globals rules base known step ∧
+      GroundedSteps globals rules base (step :: known) rest
+
+inductive PositiveDerives (globals : Bindings) (rules : List RuleAst) (base : List Fact) :
+    Fact → Prop where
+  | fact (f : Fact) : f ∈ base → PositiveDerives globals rules base f
+  | rule (r : RuleAst) (g : GroundRule) : r ∈ rules → PositiveInstance globals (activeDomain rules base globals) r g →
+      (witness : Pattern → Fact) →
+      (∀ p ∈ g.positive, p.matches (witness p) = true) →
+      (∀ p ∈ g.positive, PositiveDerives globals rules base (witness p)) →
+      PositiveDerives globals rules base g.head
+
+def WitnessSound (globals : Bindings) (rules : List RuleAst) (base result : List Fact)
+    (goal : Fact) (decision : Bool) (steps : List Fact) : Prop :=
+  (decision = true ↔ goal ∈ result) ∧
+  (steps = [] → decision = false ∨ ¬ PositiveDerives globals rules base goal) ∧
+  (steps ≠ [] → decision = true ∧ goal ∈ steps ∧ GroundedSteps globals rules base [] steps)
+
+theorem grounded_steps_sound (globals : Bindings) (rules : List RuleAst) (base known steps : List Fact)
+    (hk : ∀ f ∈ known, PositiveDerives globals rules base f)
+    (hs : GroundedSteps globals rules base known steps) :
+    ∀ f ∈ steps, PositiveDerives globals rules base f := by
+  induction steps generalizing known with
+  | nil => simp
+  | cons step rest ih =>
+    obtain ⟨head, tail⟩ := hs
+    have derived : PositiveDerives globals rules base step := by
+      rcases head with h | ⟨rule, hr, ground, inst, eq, premises⟩
+      · exact .fact step h
+      · subst step
+        classical
+        have existsWitness : ∀ p, ∃ f, p ∈ ground.positive → f ∈ known ∧ p.matches f = true := by
+          intro p
+          by_cases hp : p ∈ ground.positive
+          · obtain ⟨f, hf, hm⟩ := premises p hp
+            exact ⟨f, fun _ => ⟨hf, hm⟩⟩
+          · exact ⟨ground.head, fun h => False.elim (hp h)⟩
+        let witness := fun p => Classical.choose (existsWitness p)
+        exact .rule rule ground hr inst witness
+          (fun p hp => (Classical.choose_spec (existsWitness p) hp).2)
+          (fun p hp => hk _ (Classical.choose_spec (existsWitness p) hp).1)
+    intro f hf
+    rcases List.mem_cons.mp hf with eq | mem
+    · exact eq ▸ derived
+    · apply ih (step :: known) _ tail f mem
+      intro x hx
+      rcases List.mem_cons.mp hx with eq | h
+      · exact eq ▸ derived
+      · exact hk x h
+
+theorem witness_soundness (globals : Bindings) (rules : List RuleAst) (base result : List Fact)
+    (goal : Fact) (decision : Bool) (steps : List Fact)
+    (evaluated : evalCore rules base globals = .ok result)
+    (sound : WitnessSound globals rules base result goal decision steps) :
+    (decision = true ↔ ∃ strata, sourceStrata rules = .ok strata ∧
+      SourceProgramDerives globals strata (· ∈ base) goal) ∧
+    (decision = true → (steps ≠ [] ↔ PositiveDerives globals rules base goal)) ∧
+    (steps ≠ [] → ∀ f ∈ steps, PositiveDerives globals rules base f) := by
+  obtain ⟨strata, hs, correct⟩ := evalCore_success_source_correct rules base globals result evaluated
+  have grounded : steps ≠ [] → ∀ f ∈ steps, PositiveDerives globals rules base f :=
+    fun h => grounded_steps_sound globals rules base [] steps (by simp) (sound.2.2 h).2.2
+  refine ⟨⟨fun h => ⟨strata, hs, (correct goal).mp (sound.1.mp h)⟩, ?_⟩, ?_, grounded⟩
+  · rintro ⟨other, ho, derives⟩
+    have eq : strata = other := Except.ok.inj (hs.symm.trans ho)
+    subst other
+    exact sound.1.mpr ((correct goal).mpr derives)
+  · intro yes
+    refine ⟨fun h => grounded h goal (sound.2.2 h).2.1, fun positive empty => ?_⟩
+    rcases sound.2.1 empty with no | negative
+    · simp [yes] at no
+    · exact negative positive
+
+def positiveRules (globals : Bindings) (rules : List RuleAst) (base : List Fact) : List GroundRule :=
+  let domain := activeDomain rules base globals
+  rules.flatMap fun rule =>
+    (ruleBranches rule).flatMap fun branch =>
+      if branch.all (fun lit => match lit with | .atom .. => true | _ => false) then
+        (assignments domain (branchVars rule branch)).filterMap (instantiate globals rule branch)
+      else []
+
+theorem positiveRules_iff (globals : Bindings) (rules : List RuleAst) (base : List Fact)
+    (ground : GroundRule) :
+    ground ∈ positiveRules globals rules base ↔
+      ∃ rule ∈ rules, PositiveInstance globals (activeDomain rules base globals) rule ground := by
+  simp only [positiveRules, List.mem_flatMap]
+  constructor
+  · rintro ⟨rule, hr, branch, hb, h⟩
+    split at h
+    · rename_i pos
+      obtain ⟨bindings, hm, hi⟩ := List.mem_filterMap.mp h
+      have atoms : ∀ lit ∈ branch, ∃ p ts, lit = .atom p ts := by
+        intro lit hl
+        have a := List.all_eq_true.mp pos lit hl
+        cases lit <;> simp at a <;> simp
+      obtain ⟨head, literals, _, hl, he⟩ := instantiate_parts globals rule branch bindings ground hi
+      have neg : ground.negative = [] := by
+        rw [he]
+        apply List.filterMap_eq_nil_iff.mpr
+        intro lit hm
+        obtain ⟨source, hs, eq⟩ := mapM_origin hl hm
+        obtain ⟨p, ts, rfl⟩ := atoms source hs
+        cases hargs : ts.mapM (patternTerm bindings globals) with
+        | none => simp [groundLiteral, hargs] at eq
+        | some args => simp [groundLiteral, hargs] at eq; subst lit; rfl
+      exact ⟨rule, hr, branch, hb, atoms, bindings, hm, hi, neg⟩
+    · simp at h
+  · rintro ⟨rule, hr, branch, hb, atoms, bindings, ht, hi, _⟩
+    refine ⟨rule, hr, branch, hb, ?_⟩
+    have pos : branch.all (fun lit => match lit with | .atom .. => true | _ => false) = true := by
+      apply List.all_eq_true.mpr
+      intro lit hl
+      obtain ⟨p, ts, rfl⟩ := atoms lit hl
+      rfl
+    rw [if_pos pos]
+    exact List.mem_filterMap.mpr ⟨bindings, ht, hi⟩
+
+def checkSteps (base : List Fact) (positive : List GroundRule) (known : List Fact) :
+    List Fact → Bool
+  | [] => true
+  | step :: rest => (base.contains step || enabledHead [] known positive step) &&
+      checkSteps base positive (step :: known) rest
+
+def checkWitness (globals : Bindings) (rules : List RuleAst) (base result : List Fact)
+    (goal : Fact) (decision : Bool) (steps : List Fact) : Bool :=
+  let positive := positiveRules globals rules base
+  (decision == result.contains goal) &&
+    if steps.isEmpty then !decision || !(evalStratum base positive).contains goal
+    else decision && steps.contains goal && checkSteps base positive [] steps
+
+theorem checkSteps_sound (globals : Bindings) (rules : List RuleAst) (base known steps : List Fact)
+    (h : checkSteps base (positiveRules globals rules base) known steps = true) :
+    GroundedSteps globals rules base known steps := by
+  induction steps generalizing known with
+  | nil => trivial
+  | cons step rest ih =>
+    simp only [checkSteps, Bool.and_eq_true, Bool.or_eq_true] at h
+    obtain ⟨head, tail⟩ := h
+    refine ⟨?_, ih _ tail⟩
+    rcases head with fact | derived
+    · exact Or.inl (List.contains_iff.mp fact)
+    · obtain ⟨ground, hg, eq, enabled⟩ := (enabledHead_iff _ _ _ _).mp derived
+      obtain ⟨rule, hr, instanceOf⟩ := (positiveRules_iff _ _ _ _).mp hg
+      exact Or.inr ⟨rule, hr, ground, instanceOf, eq, ((enabled_iff _ _ _).mp enabled).1⟩
+
+theorem positiveDerives_in_closure (globals : Bindings) (rules : List RuleAst) (base : List Fact)
+    (goal : Fact) (h : PositiveDerives globals rules base goal) :
+    goal ∈ evalStratum base (positiveRules globals rules base) := by
+  apply (evalStratum_correct _ _ _).mpr
+  induction h with
+  | fact f hf => exact .base f hf
+  | rule rule ground hr instanceOf witness matching _ ih =>
+    apply Derives.rule ground ((positiveRules_iff _ _ _ _).mpr ⟨rule, hr, instanceOf⟩) witness matching ih
+    obtain ⟨_, _, _, _, _, _, neg⟩ := instanceOf
+    simp [neg]
+
+theorem checkWitness_sound (globals : Bindings) (rules : List RuleAst) (base result : List Fact)
+    (goal : Fact) (decision : Bool) (steps : List Fact)
+    (h : checkWitness globals rules base result goal decision steps = true) :
+    WitnessSound globals rules base result goal decision steps := by
+  simp only [checkWitness, Bool.and_eq_true, beq_iff_eq] at h
+  refine ⟨by simp [h.1], ?_, ?_⟩
+  · intro empty
+    subst steps
+    have checked := h.2
+    simp at checked
+    by_cases no : decision = false
+    · exact Or.inl no
+    · right
+      intro derives
+      have member := positiveDerives_in_closure _ _ _ _ derives
+      simp [no, member] at checked
+  · intro nonempty
+    have checked := h.2
+    simp [List.isEmpty_iff, nonempty] at checked
+    exact ⟨checked.1.1, checked.1.2, checkSteps_sound _ _ _ _ _ checked.2⟩
 
 end VerdictSpec

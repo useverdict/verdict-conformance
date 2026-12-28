@@ -1,0 +1,22 @@
+@profile("authorization")
+@database("postgres")
+
+@table("repo_members", user_id: "text", repo_id: "text")
+declare is_member(User, Repository);
+
+// Two declarations can read different columns from the same database table.
+@table("pull_requests", id: "text", repo_id: "text")
+declare in_repo(PullRequest, Repository);
+
+@table("pull_requests", author_id: "text", id: "text")
+declare is_author(User, PullRequest);
+
+// Avoid `not is_author(user, pr)`: it is true when `author_id` is NULL.
+// Look up the author explicitly and check `user != author` so rows with a NULL `author_id` are denied.
+allow(user: User, "approve", pr: PullRequest) if
+  in_repo(pr, repo: Repository) and
+  is_member(user, repo) and
+  is_author(author: User, pr) and
+  user != author;
+
+// Try switching to Filter WHERE or Enumerate to list pull requests `User:bob` can approve.

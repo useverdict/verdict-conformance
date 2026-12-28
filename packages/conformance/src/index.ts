@@ -8,3 +8,7 @@ export * from "./level2.js";
 export * from "./negative.js";
 export * from "./campaign.js";
 export * from "./reproducers.js";
+export * from "./shape.js";
+export * from "./explain.js";
+export * from "./scenarios.js";
+export * from "./gates.js";

@@ -23,16 +23,16 @@ To exercise query planning, optimization passes, and physical SQL lowering direc
 
 Each `SemanticBundle` defines:
 
-1. **Declarations:** Entity types, predicates, runtime `$globals`, constants, and (in Level 2) physical `@table` and `@where` mappings.
-2. **Rules:** Helper rules, `allow` rules, and `deny` rules exercising joins, linear and mutual recursion, cross-component recursion, `fact_only` negation, and scalar comparisons.
-3. **Data:** Direct ground facts (Level 1) or physical table rows containing nullable columns, `NULL` values, duplicate rows, and mixed `uuid`/`text`/`varchar` storage (Level 2).
-4. **Sequential requests (`requests[]`):** Multiple requests executed in sequence on the **same** compiled client instance to verify cold-to-hot parameter cache rebinding and cross-type string collisions (`User:same`, `Document:same`, `"same"`).
+1. **Declarations:** Entity types, predicates (arity 1 through 3), runtime `$globals`, constants, and (in Level 2) physical `@table` and `@where` mappings with optional B-tree `indexes` metadata.
+2. **Rules:** Helper rules, `allow` rules, and `deny` rules exercising joins, linear and mutual recursion, cross-component recursion, recursive lineage (`parent`, `has_ancestor`, `has_role`), pure positive Horn bundles, multi-literal disjunction chains, `fact_only` negation, and scalar comparisons.
+3. **Data:** Direct ground facts (Level 1) or physical table rows containing nullable columns, `NULL` values, duplicate rows, and PostgreSQL `uuid`, `bigint` (homogeneous `text` entity identities with `bigint` `int` columns), `text`, or `mixed` storage profiles (Level 2).
+4. **Sequential requests (`requests[]`):** Multiple requests executed in sequence on the **same** compiled client instance to verify cold-to-hot parameter cache rebinding and cross-type string collisions (`User:same`, `Document:same`, `"same"`), plus opt-in `extendedOperations` (`prove` goals and paired dual-fragment `sql.exists` modes).
 
 ## Fuzzing campaigns
 
 ### Oracle Triad (`pnpm fuzz:triad`)
 
-Compares Lean, Soufflé, and the dependency-free TypeScript oracle on generated deductive and physical workloads. Any disagreement fails verification. The Triad generator includes mutual recursion, logical `timestamptz`, nullary predicates, and derived negation; SDK campaigns restrict generation to the common supported language surface. Level 2 additionally exercises physical PostgreSQL `timestamptz:s` and `timestamptz:ms` columns mapped to logical integers.
+Compares Lean, Soufflé, and the dependency-free TypeScript oracle on generated deductive, physical, and committed scenario workloads (19 scenarios, 38 PostgreSQL and SQLite dialect variants). Any disagreement fails verification. The Triad generator enables mutual recursion, logical `timestamptz`, derived negation, and `extendedOperations` (`prove` proof-witness goals and paired dual-fragment `sql.exists` modes across `correlated`/`semi-join` and `actor`/`resource` traversals); SDK campaigns restrict generation to the common supported language surface. Level 2 additionally exercises physical PostgreSQL `timestamptz:s` and `timestamptz:ms` columns mapped to logical integers.
 
 ### Level 1: Pure deductive logic (`pnpm fuzz:level1`)
 
@@ -46,18 +46,27 @@ The Level 1 campaign isolates the core logic compiler without nullable physical-
 
 The Level 2 campaign exercises the boundary between Verdict's deductive logic and three-valued physical SQL:
 
-- Builds multi-`@table` unions, a roughly 50/50 mix of pure table-backed seeds and `@table` + `@context` unions (preserving both static SQL inlining and `@context` union/rejection coverage), `@where(...)` filters (`== null`, `!= null`, comparisons, `and`/`or`), `NULL` cells in nullable columns, duplicate physical rows, mixed `uuid`/`text`/`varchar` storage for the same entity type, `timestamptz` columns, and signed 64-bit integer extremes.
+- Builds multi-`@table` unions, a roughly 50/50 mix of pure table-backed seeds and `@table` + `@context` unions (preserving both static SQL inlining and `@context` union/rejection coverage), `@where(...)` filters (`== null`, `!= null`, comparisons, `and`/`or`), `NULL` cells in nullable columns, duplicate physical rows, PostgreSQL `uuid`, `bigint` (homogeneous `text` entity identities with `bigint` `int` columns), `text`, and `mixed` storage profiles with B-tree `indexes` metadata, `timestamptz` columns, and signed 64-bit integer extremes.
 - Executes each generated schema through Go (`pgx`, `database/sql`, `verdict-gen` `specialized` and `shared` AOT modes, and `sqlgen.InlineSQL`) and TypeScript (`@useverdict/postgres` mapped and `@useverdict/sqlite` mapped), comparing the database results against Lean.
+
+### Bundled SQL scenarios and structural gates
+
+`verdict-conformance scenarios` executes a bundled corpus of 19 committed `.vd` scenarios (38 dialect variants under `packages/conformance/scenarios/`, with `policy.vd`, `policy.sqlite.vd`, and `scenario.json` per scenario) in strict gate mode. An independent parser (`parseScenarioPolicy`) lowers committed `.vd` policies without importing any SDK compiler, retains the original source verbatim in `renderedPolicyVd`, supports both `@profile("authorization")` and `@profile("general")`, binds wildcard `deny` heads against `allow` tuples for enumeration, and performs typed specialization for overloaded predicates using `sourceName`, `inputWildcards`, and typed `relation` metadata on `query`, `prove`, and context facts (`GroundFact.relation`). All 38 dialect variants are cross-checked across Lean 4, Soufflé, and `@useverdict/oracle`. Strict gate mode also activates on `level1` and `level2` (and repository `fuzz:level1` / `fuzz:level2` runs) whenever `--baseline`, `--manifest`, or `--require-telemetry` is passed.
+
+In gate mode, `Gates` validates optional or required per-operation SQL telemetry (`sql`, `paramCount`, optional `explain`, accepting `{ sql: [], paramCount: 0 }` for static zero-query decisions), verifies `prove` witnesses via `compareCampaignResults`, parses emitted SQL into a dialect-specific CST (`pg` or `sqlite`, selectable via `--dialect` on `level1`, `level2`, and `scenarios`), evaluates structural checks (`parse`, `native`, `recursion`, `cte`, `identity`, `binds`, `explain`), compares shape vectors across targets, and enforces an exact known-failure baseline against `conformance-baseline.json` with target skip budgets and optional `minVerifiedInlineOperations` floors from `conformance-manifest.json` (automatically replaying baseline seeds outside the requested `--seeds` range). When telemetry is optional and absent (as on stock pinned SDK workers), gate mode runs semantic parity, skip-budget, and baseline checks only. `explain` checks apply only to observed scans on action-specialized bound columns leading a declared B-tree index (allowing planner-pruned tables), `native` exempts outer literal-tagged `filter` result serialization casts, `BaselineEntry.message` pins `error/*` baseline entries to the exact first diagnostic line, `TargetManifest.skipMessages` restricts `skipCodes` to exact error messages, and `"mixed-storage-authorized-ids"` skips apply only to `sql.enumerate`.
+
+When a worker error matches a baseline entry, `Gates.evaluate` returns `"baselined"` rather than `"failed"`: repository Level 1 summaries count those outcomes under `scores[engine].baselined`, while Level 2 and `@useverdict/conformance` campaigns report them under `scores[target].skipped` without consuming the target's manifest skip budget. Against the pinned 0.3.1 SDK releases, `conformance-baseline.json` holds 34 TypeScript entries (31 PostgreSQL `nonlinear-recursion` entries across 23 direct parity and 8 `level1`/`level2-pg` smoke seeds, plus 3 scenario entries: `nested-folders` on `pg` for `nonlinear-recursion`, and `blocked-tasks` on `pg` and `sqlite` for unsupported derived-predicate negation), with zero Go baseline entries and zero `bigint` skips, while `conformance-manifest.json` allows 1 optional `prove-unsupported` skip per scenario target (`go-pgx`, `postgres-mapped`, `sqlite-mapped`). Both the TypeScript and Lean validators reject invalid physical column-type and entity-cell mappings. For the full telemetry payload contract, manifest schema, and check-ID table, see [`@useverdict/conformance`](../packages/conformance/README.md).
 
 ### Negative fuzzing (`pnpm fuzz:negative`)
 
-The negative campaign sends malformed `.vd` policies and invalid host-SQL templates to the Go and TypeScript workers (`--negative-stdio`). Both parsers and validators must return structured error diagnostics without panicking, crashing, or hanging.
+The negative campaign sends malformed `.vd` policies (including `zero-arity`, `excess-arity`, and `bigint-entity` declarations) and invalid host-SQL templates to the Go and TypeScript workers (`--negative-stdio`). Both parsers and validators must return structured error diagnostics without panicking, crashing, or hanging.
 
 ## Intra-engine consistency checks
 
 On every Level 1 and Level 2 bundle, each SQL target must match Lean and stay internally consistent across every public evaluation mode:
 
 - **Cross-operation parity:** Over the candidate domain in each request, `authorize`, `enumerate`, `filter` (preserving input order and duplicate multiplicity), `sql.exists` / `is_authorized`, and `sql.enumerate` / `authorized_ids` must identify the exact same set of authorized resources.
+- **Proof witnesses and paired `sql.exists` parity:** When `extendedOperations` is enabled, `prove` operations require a verifiable `ProofWitness` checked via `verifyProofWitness` (bare booleans fail, and only `"prove-unsupported"` is accepted as an opt-in skip). Supported paired `sql.exists` modes (`correlated`/`semi-join`, `actor`/`resource`) must agree with each other and with the oracle (accepting only `"paired-exists-unsupported"` as an opt-in skip).
 - **Hot-cache rebinding:** Reusing one compiled client across all `requests[]` in a bundle verifies that parameter slots never leak values between calls or conflate identical raw strings across different entity types.
 - **Dynamic vs. AOT vs. inlined SQL:** In Go, dynamic client calls, `verdict-gen` (`specialized` and `shared`), and `sqlgen.InlineSQL` must return identical results on every tested bundle.
 

@@ -1,0 +1,250 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "documents",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "workspace_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_documents_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_documents_workspace_id",
+          "method": "btree",
+          "columns": ["workspace_id"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          },
+          "workspace_id": {
+            "kind": "identity",
+            "entityType": "Workspace",
+            "id": "engineering"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "workspace_members",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "workspace_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_workspace_members_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_workspace_members_workspace_id",
+          "method": "btree",
+          "columns": ["workspace_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "workspace_id": {
+            "kind": "identity",
+            "entityType": "Workspace",
+            "id": "engineering"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "document_shares",
+      "columns": [
+        {
+          "name": "document_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_document_shares_document_id",
+          "method": "btree",
+          "columns": ["document_id"]
+        },
+        {
+          "name": "idx_document_shares_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        }
+      ],
+      "rows": [
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          },
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "filter_3",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_4",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Document"
+        },
+        {
+          "id": "sql_exists_5",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_6",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Document",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": true,
+    "authorize_2": false
+  }
+}

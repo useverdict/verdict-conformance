@@ -44,7 +44,7 @@ export type TableMappingDecl = {
   columns: { column: string; termType: string }[];
   where?: WhereAst;
 };
-export type GroundFact = { predicate: string; terms: GroundValue[] };
+export type GroundFact = { predicate: string; relation?: string; terms: GroundValue[] };
 export type SemanticBundle = {
   version: 1;
   seed: string;
@@ -54,6 +54,8 @@ export type SemanticBundle = {
     entities: string[];
     predicates: {
       name: string;
+      sourceName?: string;
+      inputWildcards?: number[];
       argTypes: string[];
       kind: "fact" | "derived";
       acceptContext?: boolean;
@@ -67,6 +69,7 @@ export type SemanticBundle = {
   physicalTables: {
     tableName: string;
     columns: { name: string; sqlType: string; nullable: boolean }[];
+    indexes?: { name: string; method: "btree"; columns: string[] }[];
     rows: Record<string, GroundValue | null>[];
   }[];
   requests: BundleRequest[];
@@ -77,7 +80,10 @@ export type BundleRequest = {
   contextFacts: GroundFact[];
   operations: BundleOperation[];
 };
+export type ProveOperation = GroundFact & { id: string; kind: "prove" };
+export type ProofWitness = { kind: "proof"; value: boolean; steps: GroundFact[] };
 export type BundleOperation =
+  | ProveOperation
   | { id: string; kind: "authorize"; actor: GroundValue; action: string; resource: GroundValue }
   | { id: string; kind: "enumerate"; actor: GroundValue; action: string; resourceType: string }
   | { id: string; kind: "filter"; actor: GroundValue; action: string; candidates: GroundValue[] }
@@ -85,6 +91,12 @@ export type BundleOperation =
       id: string;
       kind: "sql.exists";
       correlated: boolean;
+      mode?: "correlated" | "semi-join";
+      traversal?: "actor" | "resource";
+      actorColumn?: string;
+      resourceColumn?: string;
+      pairs?: [GroundValue, GroundValue][];
+      fragments?: [{ action: string }, { action: string }];
       actor: GroundValue;
       action: string;
       candidateDomain: GroundValue[];
@@ -101,9 +113,11 @@ export type BundleOperation =
       id: string;
       kind: "query";
       predicate: string;
+      relation?: string;
       args: ({ bound: GroundValue } | { free: string; typeName?: string })[];
     };
 export type OperationResult =
+  | ProofWitness
   | { kind: "boolean"; value: boolean }
   | { kind: "values"; values: GroundValue[] }
   | { kind: "tuples"; tuples: GroundValue[][] };

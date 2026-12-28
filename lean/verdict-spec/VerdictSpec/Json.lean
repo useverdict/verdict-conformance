@@ -75,7 +75,9 @@ def parseRule (j : Json) : Except String RuleAst := do
     ← optional j "body" parseCondition⟩
 
 def parseFact (j : Json) : Except String Fact := do
-  pure ⟨← str j "predicate", ← arr j "terms" parseValue⟩
+  let predicate ← str j "predicate"
+  let relation ← optional j "relation" Json.getStr?
+  pure ⟨relation.getD predicate, ← arr j "terms" parseValue⟩
 
 partial def parseWhere (j : Json) : Except String WhereAst := do
   match ← str j "kind" with
@@ -112,8 +114,24 @@ def parseQueryArg (j : Json) : Except String QueryArg := do
 def parseOperation (j : Json) : Except String (String × Operation) := do
   let id ← str j "id"
   let kind ← str j "kind"
+  if kind == "prove" then return (id, .prove (← parseFact j))
+  if kind == "sql.exists" && (j.getObjVal? "pairs").toOption.isSome then
+    let pairs ← arr j "pairs" fun pair => do
+      let terms ← pair.getArr? >>= Array.mapM parseValue
+      match terms.toList with
+      | [actor, resource] => pure (actor, resource)
+      | _ => throw "Invalid correlation pair"
+    let actions ← if (j.getObjVal? "fragments").toOption.isSome then
+      do
+        let fragments ← arr j "fragments" (str · "action")
+        if fragments.length != 2 then throw "Invalid fragments"
+        pure fragments
+    else pure [← str j "action"]
+    return (id, .pairedExists pairs actions)
   if kind == "query" then
-    return (id, .query (← str j "predicate") (← arr j "args" parseQueryArg))
+    let predicate ← str j "predicate"
+    let relation ← optional j "relation" Json.getStr?
+    return (id, .query (relation.getD predicate) (← arr j "args" parseQueryArg))
   let actor ← field j "actor" >>= parseValue
   let action ← str j "action"
   let op ← match kind with

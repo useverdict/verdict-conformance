@@ -1,0 +1,387 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "tenant_roles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_tenant_roles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_tenant_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_tenant_roles_tenant_id",
+          "method": "btree",
+          "columns": ["tenant_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "tenant_id": {
+            "kind": "identity",
+            "entityType": "Tenant",
+            "id": "acme"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "tenant_id": {
+            "kind": "identity",
+            "entityType": "Tenant",
+            "id": "acme"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "tenant_members",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "suspended",
+          "sqlType": "boolean",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_tenant_members_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_tenant_members_tenant_id",
+          "method": "btree",
+          "columns": ["tenant_id"]
+        },
+        {
+          "name": "idx_tenant_members_suspended",
+          "method": "btree",
+          "columns": ["suspended"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "tenant_id": {
+            "kind": "identity",
+            "entityType": "Tenant",
+            "id": "acme"
+          },
+          "suspended": {
+            "kind": "bool",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "documents",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "expires_at",
+          "sqlType": "integer",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_documents_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_documents_tenant_id",
+          "method": "btree",
+          "columns": ["tenant_id"]
+        },
+        {
+          "name": "idx_documents_expires_at",
+          "method": "btree",
+          "columns": ["expires_at"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          },
+          "tenant_id": {
+            "kind": "identity",
+            "entityType": "Tenant",
+            "id": "acme"
+          },
+          "expires_at": {
+            "kind": "int",
+            "value": "120"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {
+        "now": {
+          "kind": "int",
+          "value": "100"
+        }
+      },
+      "contextFacts": [
+        {
+          "predicate": "has_token_group",
+          "terms": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "alice"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Group",
+              "id": "editors"
+            }
+          ]
+        },
+        {
+          "predicate": "has_token_group",
+          "terms": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "bob"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Group",
+              "id": "editors"
+            }
+          ]
+        }
+      ],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        }
+      ]
+    },
+    {
+      "id": "request_1",
+      "runtimeBindings": {
+        "now": {
+          "kind": "int",
+          "value": "120"
+        }
+      },
+      "contextFacts": [
+        {
+          "predicate": "has_token_group",
+          "terms": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "alice"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Group",
+              "id": "editors"
+            }
+          ]
+        },
+        {
+          "predicate": "has_token_group",
+          "terms": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "bob"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Group",
+              "id": "editors"
+            }
+          ]
+        }
+      ],
+      "operations": [
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "filter_3",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_4",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Document"
+        },
+        {
+          "id": "sql_exists_5",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_6",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Document",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": false,
+    "authorize_2": false
+  }
+}

@@ -1,0 +1,276 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "folders",
+      "columns": [
+        {
+          "name": "parent_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_folders_parent_id",
+          "method": "btree",
+          "columns": ["parent_id"]
+        },
+        {
+          "name": "idx_folders_id",
+          "method": "btree",
+          "columns": ["id"]
+        }
+      ],
+      "rows": [
+        {
+          "parent_id": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "engineering"
+          },
+          "id": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "guides"
+          }
+        },
+        {
+          "parent_id": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "guides"
+          },
+          "id": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "setup"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "documents",
+      "columns": [
+        {
+          "name": "folder_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_documents_folder_id",
+          "method": "btree",
+          "columns": ["folder_id"]
+        },
+        {
+          "name": "idx_documents_id",
+          "method": "btree",
+          "columns": ["id"]
+        }
+      ],
+      "rows": [
+        {
+          "folder_id": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "setup"
+          },
+          "id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "folder_roles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "folder_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_folder_roles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_folder_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_folder_roles_folder_id",
+          "method": "btree",
+          "columns": ["folder_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "viewer"
+          },
+          "folder_id": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "engineering"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "setup"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Folder",
+            "id": "finance"
+          }
+        },
+        {
+          "id": "filter_3",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "setup"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_4",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Folder"
+        },
+        {
+          "id": "sql_exists_5",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "setup"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_6",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "read",
+          "resourceType": "Folder",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Folder",
+              "id": "setup"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": true,
+    "authorize_2": false
+  }
+}

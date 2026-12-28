@@ -1,0 +1,671 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "project_roles",
+      "columns": [
+        {
+          "name": "actor_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "project_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_project_roles_actor_id",
+          "method": "btree",
+          "columns": ["actor_id"]
+        },
+        {
+          "name": "idx_project_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_project_roles_project_id",
+          "method": "btree",
+          "columns": ["project_id"]
+        }
+      ],
+      "rows": [
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "alpha"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "alpha"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "alpha"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "beta"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "viewer"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "gamma"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor's"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "alpha"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "ADMIN"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "gamma"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "project_documents",
+      "columns": [
+        {
+          "name": "document_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "project_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_project_documents_document_id",
+          "method": "btree",
+          "columns": ["document_id"]
+        },
+        {
+          "name": "idx_project_documents_project_id",
+          "method": "btree",
+          "columns": ["project_id"]
+        }
+      ],
+      "rows": [
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "first"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "alpha"
+          }
+        },
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "second"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "beta"
+          }
+        },
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "third"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "gamma"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "document_blocks",
+      "columns": [
+        {
+          "name": "document_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_document_blocks_document_id",
+          "method": "btree",
+          "columns": ["document_id"]
+        }
+      ],
+      "rows": [
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "second"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "project_levels",
+      "columns": [
+        {
+          "name": "actor_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "level",
+          "sqlType": "integer",
+          "nullable": true
+        },
+        {
+          "name": "project_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_project_levels_actor_id",
+          "method": "btree",
+          "columns": ["actor_id"]
+        },
+        {
+          "name": "idx_project_levels_level",
+          "method": "btree",
+          "columns": ["level"]
+        },
+        {
+          "name": "idx_project_levels_project_id",
+          "method": "btree",
+          "columns": ["project_id"]
+        }
+      ],
+      "rows": [
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "level": {
+            "kind": "int",
+            "value": "1"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "epsilon"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "level": {
+            "kind": "int",
+            "value": "2"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "gamma"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "project_labels",
+      "columns": [
+        {
+          "name": "actor_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "label",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "project_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_project_labels_actor_id",
+          "method": "btree",
+          "columns": ["actor_id"]
+        },
+        {
+          "name": "idx_project_labels_label",
+          "method": "btree",
+          "columns": ["label"]
+        },
+        {
+          "name": "idx_project_labels_project_id",
+          "method": "btree",
+          "columns": ["project_id"]
+        }
+      ],
+      "rows": [
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "label": {
+            "kind": "string",
+            "value": "1"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "delta"
+          }
+        },
+        {
+          "actor_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "label": {
+            "kind": "string",
+            "value": "2"
+          },
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "gamma"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "assignments",
+      "columns": [
+        {
+          "name": "project_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "state",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_assignments_project_id",
+          "method": "btree",
+          "columns": ["project_id"]
+        },
+        {
+          "name": "idx_assignments_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_assignments_state",
+          "method": "btree",
+          "columns": ["state"]
+        }
+      ],
+      "rows": [
+        {
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "alpha"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "state": {
+            "kind": "string",
+            "value": "active"
+          }
+        },
+        {
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "beta"
+          },
+          "role": {
+            "kind": "string",
+            "value": "editor"
+          },
+          "state": {
+            "kind": "string",
+            "value": "pending"
+          }
+        },
+        {
+          "project_id": {
+            "kind": "identity",
+            "entityType": "Project",
+            "id": "gamma"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "state": {
+            "kind": "string",
+            "value": "pending"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "first"
+          }
+        },
+        {
+          "id": "filter_1",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "first"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "second"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "third"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_2",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resourceType": "Document"
+        },
+        {
+          "id": "sql_exists_3",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "first"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "second"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "third"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_4",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resourceType": "Document",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "first"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "second"
+            },
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "third"
+            }
+          ]
+        },
+        {
+          "id": "query_5",
+          "kind": "query",
+          "predicate": "conditional",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "free": "document"
+            }
+          ]
+        },
+        {
+          "id": "query_6",
+          "kind": "query",
+          "predicate": "duplicate_grants",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "free": "document"
+            }
+          ]
+        },
+        {
+          "id": "query_7",
+          "kind": "query",
+          "predicate": "readable_document",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "free": "document"
+            }
+          ]
+        },
+        {
+          "id": "query_8",
+          "kind": "query",
+          "predicate": "paired",
+          "args": [
+            {
+              "free": "project"
+            }
+          ]
+        },
+        {
+          "id": "query_9",
+          "kind": "query",
+          "predicate": "mixed",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "free": "project"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true
+  }
+}

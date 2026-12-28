@@ -474,8 +474,12 @@ test("negative mutator is deterministic and covers the untyped-table-arg panic s
     expect(typeof c.policyVd).toBe("string");
     expect(c.policyVd.length).toBeGreaterThan(0);
     mutations.add(c.mutation);
+    if (c.mutation === "bigint-entity") expect(c.policyVd).toContain('actor: "bigint"');
     if (declaresUntypedTableArg(c.policyVd)) untyped++;
   }
+  expect(mutations).toContain("bigint-entity");
+  expect(mutations).toContain("zero-arity");
+  expect(mutations).toContain("excess-arity");
   expect(mutations.size).toBeGreaterThan(8);
   expect(untyped).toBeGreaterThan(0);
   expect(
@@ -518,7 +522,7 @@ test("per-request watchdog kills a hung negative worker and fails fatally with H
 });
 
 test("missing fact relation is modeled only for deny-only enumeration with shared fact references", () => {
-  const bundle = campaignLevel2Bundle("level2-pg-46", "pg");
+  const bundle = campaignLevel2Bundle("level2-pg-37", "pg");
   const message =
     'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["direct",2].';
   const response = syntheticResponse(false, "EVALUATION_ERROR", message);
@@ -546,7 +550,7 @@ test("missing fact relation is modeled only for deny-only enumeration with share
 });
 
 test("missing runtime relation must reference a declared global in a deny-only enumeration", () => {
-  const bundle = campaignLevel2Bundle("level2-pg-105", "pg");
+  const bundle = campaignLevel2Bundle("level2-pg-262", "pg");
   const message =
     'req_0/enum_2 enumerate [invalid-plan]: EngineError: Missing relation ["verdict_runtime_g_1",1].';
   const response = syntheticResponse(false, "EVALUATION_ERROR", message);
@@ -565,7 +569,7 @@ test("missing runtime relation must reference a declared global in a deny-only e
 });
 
 test("normalized runtime relation names retain the missing-relation classification", () => {
-  const bundle = campaignLevel2Bundle("level2-pg-253", "pg");
+  const bundle = campaignLevel2Bundle("level2-pg-349", "pg");
   const response = syntheticResponse(
     false,
     "EVALUATION_ERROR",
@@ -578,7 +582,7 @@ test("normalized runtime relation names retain the missing-relation classificati
 });
 
 test("a deny helper with distinct branches can lose a fact relation referenced in one branch", () => {
-  const bundle = campaignLevel2Bundle("level2-pg-369", "pg");
+  const bundle = campaignLevel2Bundle("level2-pg-56", "pg");
   const response = syntheticResponse(
     false,
     "EVALUATION_ERROR",
@@ -626,4 +630,20 @@ test("Level 2 pg-outer-column-initplan and sqlite-bigint-global are fatal with e
       requests: bigintActual,
     }),
   ).toMatchObject({ known: false, signature: "sqlite-bigint-global" });
+});
+
+test("extended mapped proofs stay typed when no direct grant survives projection", () => {
+  const bundle = campaignLevel2Bundle("18", "pg", true);
+  const results = evaluateBundle(bundle);
+  for (const [r, request] of bundle.requests.entries()) {
+    const proofs = request.operations.filter((op) => op.kind === "prove");
+    expect(proofs.length).toBeGreaterThan(1);
+    expect(results[r]!.operations.find((op) => op.id === "prove_missing")?.result).toEqual({
+      kind: "boolean",
+      value: false,
+    });
+    const paired = request.operations.find((op) => op.kind === "sql.exists" && op.pairs);
+    if (paired?.kind !== "sql.exists") throw new Error("Missing paired operation");
+    expect(new Set(paired.pairs!.map((pair) => JSON.stringify(pair[0]))).size).toBe(2);
+  }
 });

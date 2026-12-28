@@ -1,0 +1,119 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "visible_memberships",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "team_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_visible_memberships_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_visible_memberships_team_id",
+          "method": "btree",
+          "columns": ["team_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "team_id": {
+            "kind": "identity",
+            "entityType": "Team",
+            "id": "infra"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "team_id": {
+            "kind": "identity",
+            "entityType": "Team",
+            "id": "infra"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "team_id": {
+            "kind": "identity",
+            "entityType": "Team",
+            "id": "ops"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "query_0",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Team",
+                "id": "infra"
+              }
+            }
+          ]
+        },
+        {
+          "id": "query_1",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "free": "team"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "query_0": true
+  }
+}

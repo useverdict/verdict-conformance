@@ -8,9 +8,14 @@ import {
   valueType,
 } from "./canonical.js";
 import { projectTables } from "./mapping.js";
-import { validateSemanticBundle, strataFor } from "./validate.js";
+import { validateSemanticBundle, strataFor, validateValue } from "./validate.js";
 import type {
   BundleOperation,
+  BundleRequest,
+  GroundFact,
+  ProveOperation,
+  ProofWitness,
+  RuleAst,
   ConditionAst,
   GroundValue,
   OperationResult,
@@ -121,35 +126,7 @@ export function evaluateBundle(bundle: SemanticBundle): RequestResult[] {
   const strata = strataFor(rules);
   const base = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
   return bundle.requests.map((request) => {
-    const relations: Relations = new Map();
-    const insert = (predicate: string, tuple: GroundValue[]) => {
-      const tuples = relations.get(predicate) ?? [];
-      if (tuples.some((existing) => compareTuples(existing, tuple) === 0)) return false;
-      tuples.push(tuple.map(canonicalizeGroundValue));
-      relations.set(predicate, tuples);
-      return true;
-    };
-    for (const fact of [...base, ...request.contextFacts]) insert(fact.predicate, fact.terms);
-    for (const stratum of [...new Set(strata.values())].sort((a, b) => a - b)) {
-      const group = rules.filter((rule) => strata.get(rule.head.predicate) === stratum);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const rule of group) {
-          const environments = branches(rule.body).flatMap((branch) => [
-            ...solveAnd(branch, new Map(), relations, request.runtimeBindings),
-          ]);
-          for (const env of environments) {
-            const tuple = rule.head.terms.map((term) => {
-              const value = resolve(term, env, request.runtimeBindings);
-              if (!value) throw new Error("Unbound rule head");
-              return value;
-            });
-            if (insert(rule.head.predicate, tuple)) changed = true;
-          }
-        }
-      }
-    }
+    const relations = closure(rules, strata, base, request);
     return {
       id: request.id,
       operations: request.operations.map((operation) => ({
@@ -160,10 +137,112 @@ export function evaluateBundle(bundle: SemanticBundle): RequestResult[] {
   });
 }
 
+function closure(
+  rules: RuleAst[],
+  strata: Map<string, number>,
+  base: GroundFact[],
+  request: BundleRequest,
+  positiveOnly = false,
+): Relations {
+  const relations: Relations = new Map();
+  const insert = (predicate: string, tuple: GroundValue[]) => {
+    const tuples = relations.get(predicate) ?? [];
+    if (tuples.some((existing) => compareTuples(existing, tuple) === 0)) return false;
+    tuples.push(tuple.map(canonicalizeGroundValue));
+    relations.set(predicate, tuples);
+    return true;
+  };
+  for (const fact of [...base, ...request.contextFacts])
+    insert(fact.relation ?? fact.predicate, fact.terms);
+  for (const stratum of [...new Set(strata.values())].sort((a, b) => a - b)) {
+    const group = rules.filter((rule) => strata.get(rule.head.predicate) === stratum);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const rule of group) {
+        const environments = branches(rule.body)
+          .filter((branch) => !positiveOnly || branch.every((item) => item.kind === "atom"))
+          .flatMap((branch) => [
+            ...solveAnd(branch, new Map(), relations, request.runtimeBindings),
+          ]);
+        for (const env of environments) {
+          const tuple = rule.head.terms.map((term) => {
+            const value = resolve(term, env, request.runtimeBindings);
+            if (!value) throw new Error("Unbound rule head");
+            return value;
+          });
+          if (insert(rule.head.predicate, tuple)) changed = true;
+        }
+      }
+    }
+  }
+  return relations;
+}
+
+function containsFact(relations: Relations, fact: GroundFact): boolean {
+  return (relations.get(fact.relation ?? fact.predicate) ?? []).some(
+    (tuple) => compareTuples(tuple, fact.terms) === 0,
+  );
+}
+
+/** Check a bound query against the full decision and replay positive steps in certificate order. */
+export function verifyProofWitness(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  goal: ProveOperation,
+  witness: ProofWitness,
+): boolean {
+  validateSemanticBundle({ ...bundle, requests: [{ ...request, operations: [goal] }] });
+  if (witness.kind !== "proof" || !Array.isArray(witness.steps)) return false;
+  const rules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
+  const base = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
+  const strata = strataFor(rules);
+  const decision = containsFact(closure(rules, strata, base, request), goal);
+  if (witness.value !== decision) return false;
+  if (!decision) return witness.steps.length === 0;
+  if (!witness.steps.length)
+    return !containsFact(closure(rules, strata, base, request, true), goal);
+
+  const known: Relations = new Map();
+  const initial = [...base, ...request.contextFacts];
+  for (const step of witness.steps) {
+    if (!step || typeof step.predicate !== "string" || !Array.isArray(step.terms)) return false;
+    try {
+      step.terms.forEach(validateValue);
+      const relation = step.relation ?? step.predicate;
+      const grounded =
+        initial.some(
+          (fact) =>
+            (fact.relation ?? fact.predicate) === relation &&
+            compareTuples(fact.terms, step.terms) === 0,
+        ) ||
+        rules.some(
+          (rule) =>
+            rule.head.predicate === relation &&
+            branches(rule.body).some((branch) => {
+              if (!branch.every((item) => item.kind === "atom")) return false;
+              const env = match(rule.head.terms, step.terms, new Map(), request.runtimeBindings);
+              return (
+                env !== undefined &&
+                !solveAnd(branch, env, known, request.runtimeBindings).next().done
+              );
+            }),
+        );
+      if (!grounded) return false;
+      known.set(relation, [...(known.get(relation) ?? []), step.terms]);
+    } catch {
+      return false;
+    }
+  }
+  return containsFact(known, goal);
+}
+
 function evaluateOperation(operation: BundleOperation, relations: Relations): OperationResult {
+  if (operation.kind === "prove")
+    return { kind: "boolean", value: containsFact(relations, operation) };
   if (operation.kind === "query") {
     const tuples: GroundValue[][] = [];
-    for (const tuple of relations.get(operation.predicate) ?? []) {
+    for (const tuple of relations.get(operation.relation ?? operation.predicate) ?? []) {
       const free = new Map<string, GroundValue>();
       const matches =
         operation.args.length === tuple.length &&
@@ -180,22 +259,40 @@ function evaluateOperation(operation: BundleOperation, relations: Relations): Op
     }
     return { kind: "tuples", tuples: uniqueTuples(tuples) };
   }
-  const authorized = (resource: GroundValue) => {
-    const tuple: GroundValue[] = [
-      operation.actor,
-      { kind: "string", value: operation.action },
-      resource,
-    ];
+  const authorized = (
+    resource: GroundValue,
+    actor = operation.actor,
+    action = operation.action,
+  ) => {
+    const tuple: GroundValue[] = [actor, { kind: "string", value: action }, resource];
     const contains = (predicate: string) =>
       (relations.get(predicate) ?? []).some((candidate) => compareTuples(candidate, tuple) === 0);
     return contains("allow") && !contains("deny");
   };
+  if (operation.kind === "sql.exists" && operation.pairs) {
+    const fragments = operation.fragments ?? [{ action: operation.action }];
+    return {
+      kind: "tuples",
+      tuples: uniqueTuples(
+        operation.pairs.map(([actor, resource]) => [
+          actor,
+          resource,
+          ...fragments.map((fragment) => ({
+            kind: "bool" as const,
+            value: authorized(resource, actor, fragment.action),
+          })),
+        ]),
+      ),
+    };
+  }
   if (operation.kind === "authorize")
     return { kind: "boolean", value: authorized(operation.resource) };
   if (operation.kind === "filter")
     return {
       kind: "values",
-      values: operation.candidates.filter(authorized).map(canonicalizeGroundValue),
+      values: operation.candidates
+        .filter((value) => authorized(value))
+        .map(canonicalizeGroundValue),
     };
   const domain =
     operation.kind === "enumerate"

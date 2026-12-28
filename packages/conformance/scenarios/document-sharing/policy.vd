@@ -1,0 +1,21 @@
+// Switch between Check, Filter WHERE, and Enumerate in the query panel to compare the generated SQL.
+@profile("authorization")
+@database("postgres")
+
+@table("documents", id: "text", workspace_id: "text")
+declare in_workspace(Document, Workspace);
+
+@table("workspace_members", user_id: "text", workspace_id: "text")
+declare is_member(User, Workspace);
+
+@table("document_shares", document_id: "text", user_id: "text")
+declare shared_with(Document, User);
+
+// Repeating the `workspace` variable across clauses joins two facts on the same workspace.
+allow(user: User, "read", doc: Document) if
+  in_workspace(doc, workspace: Workspace) and
+  is_member(user, workspace);
+
+// A second `allow` rule for the same action adds another way to grant access.
+allow(user: User, "read", doc: Document) if
+  shared_with(doc, user);

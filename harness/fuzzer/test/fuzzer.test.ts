@@ -20,7 +20,7 @@ test("Triad exercises both mapped Level 2 profiles", async () => {
   vi.mocked(campaignLevel2Bundle).mockClear();
   await runTriadCampaign({ level1Count: 0, level2Count: 3, seedPrefix: "profiles" });
   expect(vi.mocked(campaignLevel2Bundle).mock.calls).toEqual([
-    ["profiles-l2-1", "pg"],
-    ["profiles-l2-2", "sqlite"],
+    ["profiles-l2-1", "pg", true],
+    ["profiles-l2-2", "sqlite", true],
   ]);
 }, 60000);

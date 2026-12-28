@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import { compareGroundValues, evaluateBundle } from "@useverdict/oracle";
+import { compareGroundValues, evaluateBundle, verifyProofWitness } from "@useverdict/oracle";
 import type {
+  BundleOperation,
   ConditionAst,
   GroundValue,
   RequestResult,
@@ -9,15 +10,20 @@ import type {
 } from "@useverdict/oracle";
 import type { TargetRequestResult, TargetWorkerResponse } from "./worker.js";
 import { diffRequestResults } from "./worker.js";
+import { lex } from "./sql-lexer.js";
 import { generateBundle } from "./generator.js";
 export type Failure = { signature: string; detail: string; known: boolean };
 /** Build coordinated authorization operations without dropping the random query workload. */
-export function campaignBundle(seed: string, mutual = false): SemanticBundle {
+export function campaignBundle(
+  seed: string,
+  mutual = false,
+  extendedOperations = false,
+): SemanticBundle {
   const bundle = generateBundle({
     seed,
+    extendedOperations,
     level: "deductive",
     allowTimestamptz: false,
-    allowNullaryPredicates: false,
     allowMutualRecursion: mutual,
   });
   for (const request of bundle.requests) {
@@ -56,12 +62,20 @@ export function crossOperationMismatch(
       if (output.result.kind !== "unsupported") continue;
       const op = request.operations.find((candidate) => candidate.id === output.id);
       if (
-        !allowUnsupportedTarget ||
-        !output.result.reason?.trim() ||
-        (op?.kind !== "sql.exists" && op?.kind !== "sql.enumerate")
+        !(
+          isOptionalSkip(op, output.result.reason) ||
+          (allowUnsupportedTarget && (op?.kind === "sql.exists" || op?.kind === "sql.enumerate"))
+        ) ||
+        !output.result.reason?.trim()
       )
         return `${request.id}/${output.id} unexpected unsupported result`;
     }
+    const fragments = request.operations.filter((op) => op.kind === "sql.exists" && op.mode);
+    const supported = fragments
+      .map((op) => operations.get(op.id))
+      .filter((result) => result?.kind !== "unsupported");
+    if (supported.some((result) => !isDeepStrictEqual(result, supported[0])))
+      return `${request.id} fragment modes disagree`;
     const filter = request.operations.find((op) => op.kind === "filter");
     if (!filter || filter.kind !== "filter") continue;
     const domain = unique(filter.candidates);
@@ -82,7 +96,9 @@ export function crossOperationMismatch(
       values.some((v) => compareGroundValues(v, value) === 0);
     for (const op of request.operations) {
       if (
+        op.kind === "prove" ||
         op.kind === "query" ||
+        (op.kind === "sql.exists" && op.pairs) ||
         op.kind === "authorize" ||
         op.action !== filter.action ||
         !isDeepStrictEqual(op.actor, filter.actor)
@@ -145,7 +161,7 @@ export function assessLevel1Result(
       known: false,
     };
   }
-  const detail = diffRequestResults("reference", expected, engine, response.requests);
+  const detail = compareCampaignResults(bundle, expected, engine, response.requests);
   const intra = crossOperationMismatch(bundle, response.requests);
   if (!detail && !intra) return null;
   if (
@@ -381,4 +397,86 @@ export function isBigintComparison(
     return reference(mutated);
   });
   return !isDeepStrictEqual(expected, alternative) && isDeepStrictEqual(actual, alternative);
+}
+
+/** Verify each certificate independently before comparing its decision to the reference. */
+export function compareCampaignResults(
+  bundle: SemanticBundle,
+  expected: RequestResult[],
+  engine: string,
+  actual: TargetRequestResult[],
+  allowUnsupported = false,
+): string | null {
+  const normalized = actual.map((result, r) => ({
+    ...result,
+    operations: result.operations.map((entry, o) => {
+      const op = bundle.requests[r]?.operations[o];
+      if (!op || entry.id !== op.id) return entry;
+      if (entry.result.kind === "unsupported" && isOptionalSkip(op, entry.result.reason))
+        return expected[r]?.operations[o] ?? entry;
+      if (
+        op.kind === "prove" &&
+        entry.result.kind === "proof" &&
+        verifyProofWitness(bundle, bundle.requests[r]!, op, entry.result)
+      )
+        return { ...entry, result: { kind: "boolean" as const, value: entry.result.value } };
+      return entry;
+    }),
+  }));
+  for (const [r, request] of bundle.requests.entries()) {
+    for (const [o, op] of request.operations.entries()) {
+      const entry = actual[r]?.operations[o];
+      if (op.kind === "prove" && entry?.result.kind === "boolean")
+        return `${request.id}/${op.id} missing proof certificate`;
+    }
+  }
+  return diffRequestResults("reference", expected, engine, normalized, allowUnsupported);
+}
+
+/** Only the explicit capability limits for opt-in operations may bypass comparison. */
+export function isOptionalSkip(op: BundleOperation | undefined, reason: string): boolean {
+  return (
+    (op?.kind === "prove" && reason === "prove-unsupported") ||
+    (op?.kind === "sql.exists" && !!op.mode && reason === "paired-exists-unsupported")
+  );
+}
+
+/** Compile both predicates into a single host parameter list, preserving the host prefix. */
+export function composeExistsFragments(
+  operation: Extract<BundleOperation, { kind: "sql.exists" }>,
+  hostParameters: readonly unknown[],
+  compile: (
+    action: string,
+    startParameter: number,
+  ) => {
+    sql: string;
+    parameters: readonly unknown[];
+    startParameter: number;
+    nextParameter: number;
+  },
+): { sql: string[]; parameters: unknown[] } {
+  if (!operation.fragments) throw new Error("Missing paired fragments");
+  const parameters = [...hostParameters];
+  const sql = operation.fragments.map(({ action }) => {
+    const start = parameters.length + 1;
+    const fragment = compile(action, start);
+    if (
+      fragment.startParameter !== start ||
+      fragment.nextParameter !== start + fragment.parameters.length
+    )
+      throw new Error("Invalid fragment parameter offsets");
+    const used = new Set(
+      lex(fragment.sql, "pg")
+        .filter((t) => t.kind === "parameter")
+        .map((t) => Number(t.text.slice(1))),
+    );
+    if (
+      used.size !== fragment.parameters.length ||
+      [...used].some((slot) => slot < start || slot >= fragment.nextParameter)
+    )
+      throw new Error("Invalid fragment parameter offsets");
+    parameters.push(...fragment.parameters);
+    return fragment.sql;
+  });
+  return { sql, parameters };
 }

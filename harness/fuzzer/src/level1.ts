@@ -1,4 +1,6 @@
 import {
+  Gates,
+  replaySeeds,
   assessLevel1Result,
   campaignBundle,
   crossOperationMismatch,
@@ -36,9 +38,12 @@ type Score = {
   failed: number;
   elapsedMs: number;
   signatures: Record<string, number>;
+  baselined: number;
 };
 
 export type Level1Options = {
+  baseline?: string;
+  manifest?: string;
   sdk?: SdkFilter;
   seeds: number;
   aotSeeds?: number;
@@ -68,9 +73,12 @@ export async function runLevel1Campaign(options: Level1Options) {
   const batchSize = options.batchSize ?? 8;
   const prefix = options.seedPrefix ?? "level1";
   const scores = Object.fromEntries(
-    engines.map((engine) => [engine, { passed: 0, failed: 0, elapsedMs: 0, signatures: {} }]),
+    engines.map((engine) => [
+      engine,
+      { passed: 0, failed: 0, baselined: 0, elapsedMs: 0, signatures: {} },
+    ]),
   ) as Record<Engine, Score>;
-  const bundles = Array.from({ length: options.seeds }, (_, i) => campaignBundle(`${prefix}-${i}`));
+
   const recorded = new Set<string>();
   const pendingReproducers = new Map<string, Promise<void>>();
   let fatal = false;
@@ -78,9 +86,25 @@ export async function runLevel1Campaign(options: Level1Options) {
   let cursor = 0;
   const aotCount = options.sdk === "ts" ? 0 : (options.aotSeeds ?? Math.min(250, options.seeds));
   const selectedTargets = selectLevel1Targets(options.sdk);
-  const aotBundles = Array.from({ length: aotCount }, (_, i) =>
-    campaignBundle(`${prefix}-aot-${i}`),
-  );
+  const aotNames = options.sdk === "ts" ? [] : ["go-aot-specialized", "go-aot-shared"];
+  const gates =
+    options.baseline || options.manifest
+      ? new Gates("level1", "pg", [...selectedTargets, ...aotNames], options)
+      : undefined;
+  const bundles = replaySeeds(
+    gates?.entries ?? [],
+    "level1",
+    selectedTargets,
+    Array.from({ length: options.seeds }, (_, i) => prefix + "-" + i),
+    false,
+  ).map((seed) => campaignBundle(seed));
+  const aotBundles = replaySeeds(
+    gates?.entries ?? [],
+    "level1",
+    aotNames,
+    Array.from({ length: aotCount }, (_, i) => prefix + "-aot-" + i),
+    true,
+  ).map((seed) => campaignBundle(seed));
 
   async function timed<T>(engine: Engine, action: () => T | Promise<T>): Promise<T> {
     const start = performance.now();
@@ -99,6 +123,12 @@ export async function runLevel1Campaign(options: Level1Options) {
     lean: LeanSpecWorker,
     evaluate: (bundle: SemanticBundle) => Promise<WorkerResponse>,
   ) {
+    if (gates) {
+      const status = gates.evaluate(engine, bundle, response, expected);
+      if (status === "baselined") scores[engine].baselined++;
+      else scores[engine][status === "passed" ? "passed" : "failed"]++;
+      return;
+    }
     const failure = assessLevel1Result(engine, bundle, expected, response, evaluateLeanSync);
     if (!failure) {
       scores[engine].passed++;
@@ -238,12 +268,14 @@ export async function runLevel1Campaign(options: Level1Options) {
       await lean.close();
     }
   }
+  const issues = gates?.finish().issues ?? [];
   return {
-    requested: options.seeds,
+    requested: bundles.length,
     completed,
-    aotRequested: aotCount,
+    aotRequested: aotBundles.length,
     scores,
     elapsedMs: performance.now() - started,
-    fatal,
+    fatal: fatal || issues.length > 0,
+    ...(issues.length ? { issues } : {}),
   };
 }

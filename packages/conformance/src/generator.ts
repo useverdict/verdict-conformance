@@ -1,4 +1,4 @@
-import { formatUtcTimestamptz } from "@useverdict/oracle";
+import { compareGroundValues, formatUtcTimestamptz, projectTables } from "@useverdict/oracle";
 import type {
   BundleOperation,
   BundleRequest,
@@ -25,8 +25,8 @@ export type GeneratorOptions = {
   allowTimestamptz?: boolean;
   /** Enable multiple mutually recursive predicates (default: true). */
   allowMutualRecursion?: boolean;
-  /** Enable zero-argument fact predicates (default: true). */
-  allowNullaryPredicates?: boolean;
+  storageProfile?: "uuid" | "bigint" | "text" | "mixed";
+  extendedOperations?: boolean;
   /** Allow `@context` fact declarations (default: true for Level 1, ~50% per-seed draw for Level 2). */
   allowContext?: boolean;
   /** Target minimum rule/row counts for stress or shrinker fixtures. */
@@ -63,6 +63,7 @@ type DomainPool = {
   useInt64Full: boolean;
   useSqliteDialect: boolean;
   useUuidIds: boolean;
+  storageProfile?: GeneratorOptions["storageProfile"];
   scalarType: "int" | "string" | "timestamptz" | "bool";
   orderedScalarType: "int" | "string" | "timestamptz";
   /** SDK Level 2 mapped-timestamptz unit for `"timestamptz:s"`/`"timestamptz:ms"` columns. */
@@ -170,12 +171,21 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
   const useSqliteDialect =
     options.level === "physical-sql" &&
     (options.dialect ? options.dialect === "sqlite" : rng.bool(0.35));
-  const useUuidIds = !useSqliteDialect && rng.bool(0.45);
+  const profiles = new Prng(`profiles:${options.level}:${options.seed}`);
+  const storageProfile =
+    options.level === "physical-sql" && !useSqliteDialect
+      ? (options.storageProfile ?? profiles.pick(["uuid", "bigint", "text", "mixed"] as const))
+      : undefined;
+  const useUuidIds = storageProfile
+    ? storageProfile === "uuid" || storageProfile === "mixed"
+    : !useSqliteDialect && rng.bool(0.45);
+  const horn = !large && profiles.bool(0.3);
   // PostgreSQL-only: physical TIMESTAMPTZ columns mapped onto logical int predicates.
   // SQLite has no timestamptz storage and the TS SDKs reject mapped timestamptz columns.
-  const mappedTimestamptzUnit =
+  const sampledUnit =
     sdkLevel2 && !useSqliteDialect && rng.bool(0.55) ? (rng.bool(0.5) ? "s" : "ms") : undefined;
 
+  const mappedTimestamptzUnit = storageProfile === "bigint" ? undefined : sampledUnit;
   const capabilities = buildCapabilities(
     rng,
     options.level,
@@ -192,49 +202,152 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
     large,
     mappedTimestamptzUnit,
   );
+  pool.storageProfile = storageProfile;
   const globals = buildGlobals(rng, pool);
   const allowContext =
     options.allowContext ??
     (options.level === "physical-sql"
       ? new Prng(`context:${options.level}:${options.seed}`).bool(0.5)
       : true);
-  const predicates = buildPredicates(
-    rng,
-    pool,
-    options.level,
-    large,
-    options.allowNullaryPredicates !== false,
-    allowContext,
-  );
+  const predicates = buildPredicates(rng, pool, large, allowContext);
 
+  if (!predicates.some((p) => p.name === "parent"))
+    predicates.push({
+      name: "parent",
+      argTypes: [pool.resourceType, pool.resourceType],
+      kind: "fact",
+      stratum: 0,
+    });
+  predicates.push(
+    {
+      name: "has_ancestor",
+      argTypes: [pool.resourceType, pool.resourceType],
+      kind: "derived",
+      stratum: 1,
+    },
+    {
+      name: "has_role",
+      argTypes: [pool.actorType, "string", pool.resourceType],
+      kind: "derived",
+      stratum: 2,
+    },
+  );
   const ruleCounter = { value: 0 };
   const nextRuleId = (prefix: string) => `${prefix}${ruleCounter.value++}`;
 
-  const helpers = buildHelperRules(rng, pool, predicates, globals, nextRuleId, {
-    allowDerivedNegation,
-    large,
-    allowMutualRecursion,
+  const helpers = horn
+    ? []
+    : buildHelperRules(rng, pool, predicates, globals, nextRuleId, {
+        allowDerivedNegation,
+        large,
+        allowMutualRecursion,
+      });
+  const allows = horn
+    ? []
+    : buildAuthRules(
+        rng,
+        "allow",
+        pool,
+        predicates,
+        globals,
+        nextRuleId,
+        allowDerivedNegation,
+        large ? 6 : rng.int(2, 4),
+      );
+  const denies = horn
+    ? []
+    : buildAuthRules(
+        rng,
+        "deny",
+        pool,
+        predicates,
+        globals,
+        nextRuleId,
+        allowDerivedNegation,
+        large ? 4 : rng.int(1, 3),
+      );
+
+  const user = v("user", pool.actorType);
+  const child = v("child", pool.resourceType);
+  const parent = v("parentDoc", pool.resourceType);
+  const root = v("root", pool.resourceType);
+  const role = v("role", "string");
+  const read = c({ kind: "string", value: "read" });
+  const literalChain = (): ConditionAst => ({
+    kind: "or",
+    items: [
+      read,
+      ...profiles
+        .sampleDistinct(
+          pool.valuesByType
+            .get("string")!
+            .concat(
+              ["admin", "editor", "viewer", "owner"].map((value) => ({
+                kind: "string" as const,
+                value,
+              })),
+            )
+            .filter((value) => value.kind !== "string" || value.value !== "read"),
+          profiles.int(1, 5),
+        )
+        .map(c),
+    ].map((value) => cmp("eq", role, value)),
   });
-  const allows = buildAuthRules(
-    rng,
-    "allow",
-    pool,
-    predicates,
-    globals,
-    nextRuleId,
-    allowDerivedNegation,
-    large ? 6 : rng.int(2, 4),
-  );
-  const denies = buildAuthRules(
-    rng,
-    "deny",
-    pool,
-    predicates,
-    globals,
-    nextRuleId,
-    allowDerivedNegation,
-    large ? 4 : rng.int(1, 3),
-  );
+  const lineage: RuleAst[] = [
+    {
+      id: nextRuleId("rh_"),
+      head: { predicate: "has_ancestor", terms: [child, parent] },
+      body: atom("parent", [child, parent]),
+    },
+    {
+      id: nextRuleId("rh_"),
+      head: { predicate: "has_ancestor", terms: [child, root] },
+      body: andAll([atom("parent", [child, parent]), atom("has_ancestor", [parent, root])]),
+    },
+    {
+      id: nextRuleId("rh_"),
+      head: { predicate: "has_role", terms: [user, read, parent] },
+      body: atom("direct", [user, parent]),
+    },
+    {
+      id: nextRuleId("rh_"),
+      head: { predicate: "has_role", terms: [user, role, child] },
+      body: andAll([
+        atom("has_ancestor", [child, parent]),
+        atom("has_role", [user, role, parent]),
+        ...(!horn && profiles.bool(0.5) ? [literalChain()] : []),
+      ]),
+    },
+  ];
+  if (horn) {
+    for (const pred of predicates.filter(
+      (p) => p.kind === "derived" && !p.name.startsWith("has_"),
+    )) {
+      const resource = pred.argTypes[1] === pool.resourceType;
+      const terms = [user, resource ? child : v("other", pool.actorType)];
+      helpers.push({
+        id: nextRuleId("rh_"),
+        head: { predicate: pred.name, terms },
+        body: atom(resource ? "direct" : "edge", terms),
+      });
+    }
+    if (profiles.bool(0.5))
+      denies.push({
+        id: nextRuleId("rd_"),
+        head: { predicate: "deny", terms: [user, read, child] },
+        body: atom("blocked", [user, child]),
+      });
+  }
+  helpers.push(...lineage);
+  allows.push({
+    id: nextRuleId("ra_"),
+    head: { predicate: "allow", terms: [user, read, child] },
+    body: andAll([
+      atom("has_role", [user, role, child]),
+      atom("attr", [child, { kind: "wildcard" }]),
+      ...(!horn ? [literalChain()] : []),
+    ]),
+  });
 
   let groundFacts: GroundFact[] = [];
   let tables: TableMappingDecl[] = [];
@@ -273,6 +386,7 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
     requests,
   };
 
+  if (options.extendedOperations) addExtendedOperations(bundle, pool);
   bundle.renderedPolicyVd = renderPolicyVd(bundle);
   return bundle;
 }
@@ -440,9 +554,7 @@ function buildGlobals(rng: Prng, pool: DomainPool): SemanticBundle["declarations
 function buildPredicates(
   rng: Prng,
   pool: DomainPool,
-  level: "deductive" | "physical-sql",
   large: boolean,
-  allowNullaryPredicates: boolean,
   allowContext: boolean,
 ): PredicateInfo[] {
   const preds: PredicateInfo[] = [
@@ -492,16 +604,6 @@ function buildPredicates(
       name: "flag",
       argTypes: [pool.actorType, pool.scalarType],
       kind: "fact",
-      stratum: 0,
-    });
-  }
-
-  if (level === "deductive" && rng.bool(0.2) && allowNullaryPredicates) {
-    preds.push({
-      name: "gate",
-      argTypes: [],
-      kind: "fact",
-      acceptContext: rng.bool(0.5) && allowContext,
       stratum: 0,
     });
   }
@@ -764,9 +866,6 @@ function buildHelperRules(
     atom("attr", [d0, s0]),
     cmp(compOp, s0, scalarRhs),
   ];
-  if (hasPred("gate") && rng.bool(0.6)) {
-    attrBranch.push(rng.bool(0.5) ? atom("gate", []) : notAtom("gate", []));
-  }
   rules.push({
     id: nextRuleId("rh_"),
     head: { predicate: "link", terms: [u0, d0] },
@@ -965,10 +1064,6 @@ function buildGroundFacts(
 
   for (const pred of predicates) {
     if (pred.kind !== "fact") continue;
-    if (pred.argTypes.length === 0) {
-      if (rng.bool(0.5)) facts.push({ predicate: pred.name, terms: [] });
-      continue;
-    }
     if (pred.name === "edge") {
       if (cyclic && actors.length >= 2) {
         // Inject explicit 2-cycle or 3-cycle
@@ -1014,6 +1109,7 @@ function sqlTypeFor(
 ): string {
   switch (typeName) {
     case "int":
+      if (pool.storageProfile === "bigint") return "bigint";
       if (allowMappedTimestamptz && pool.mappedTimestamptzUnit) {
         return `timestamptz:${pool.mappedTimestamptzUnit}`;
       }
@@ -1068,7 +1164,14 @@ function buildPhysicalData(
       const nullFilterCol = "deleted_at";
       // Mapped-column physical types: int args ride on timestamptz:s/timestamptz:ms in the
       // SDK Level 2 profile; entity/bool/string args keep their dialect-specific storage.
-      const mappedColSqlTypes = mappedCols.map((col) => sqlTypeFor(col.termType, pool, rng, true));
+      const mappedColSqlTypes = mappedCols.map((col) => {
+        if (pool.storageProfile && pool.entities.includes(col.termType)) {
+          if (pool.storageProfile === "bigint") return "text";
+          if (pool.storageProfile !== "mixed") return pool.storageProfile;
+          return m === 0 ? "uuid" : "text";
+        }
+        return sqlTypeFor(col.termType, pool, rng, true);
+      });
 
       const tableColumns: SemanticBundle["physicalTables"][number]["columns"] = [
         ...mappedCols.map(({ column }, idx) => ({
@@ -1178,6 +1281,11 @@ function buildPhysicalData(
       physicalTables.push({
         tableName,
         columns: tableColumns,
+        indexes: mappedCols.map(({ column }) => ({
+          name: `idx_${tableName}_${column}`,
+          method: "btree",
+          columns: [column],
+        })),
         rows,
       });
     }
@@ -1434,10 +1542,6 @@ function buildOperations(
   // 6. query (bound, free, typed-free, and repeated-free args)
   const queryPreds = rng.sampleDistinct(predicates, Math.min(3, predicates.length));
   for (const pred of queryPreds) {
-    if (pred.argTypes.length === 0) {
-      ops.push({ id: nextId("qry"), kind: "query", predicate: pred.name, args: [] });
-      continue;
-    }
     const mode = rng.int(0, 3);
     if (mode === 0 && pred.argTypes.length === 2 && pred.argTypes[0] === pred.argTypes[1]) {
       // Repeated free variable join: q(same, same)
@@ -1485,4 +1589,72 @@ function buildOperations(
   }
 
   return ops;
+}
+
+/** Keep the legacy operation batch available for workers without proof or fragment support. */
+function addExtendedOperations(bundle: SemanticBundle, pool: DomainPool): void {
+  const facts = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
+  for (const request of bundle.requests) {
+    const exists = request.operations.find((op) => op.kind === "sql.exists");
+    if (!exists || exists.kind !== "sql.exists") continue;
+    const resources = pool.valuesByType.get(pool.resourceType)!;
+    const available = [...facts, ...request.contextFacts];
+    const grants = available.filter((f) => f.predicate === "direct");
+    const inherited = grants.flatMap((grant) =>
+      available
+        .filter(
+          (f) =>
+            f.predicate === "parent" &&
+            compareGroundValues(f.terms[1]!, grant.terms[1]!) === 0 &&
+            !grants.some(
+              (other) =>
+                compareGroundValues(other.terms[0]!, grant.terms[0]!) === 0 &&
+                compareGroundValues(other.terms[1]!, f.terms[0]!) === 0,
+            ),
+        )
+        .map((parent) => [grant.terms[0]!, parent.terms[0]!]),
+    )[0];
+    const terms = inherited ?? grants[0]?.terms ?? [exists.actor, resources[0]!];
+    request.operations.push(
+      {
+        id: "prove_role",
+        kind: "prove",
+        predicate: "has_role",
+        terms: [terms[0]!, { kind: "string", value: "read" }, terms[1]!],
+      },
+      {
+        id: "prove_missing",
+        kind: "prove",
+        predicate: "has_role",
+        terms: [terms[0]!, { kind: "string", value: "missing" }, terms[1]!],
+      },
+    );
+    const actors = [
+      terms[0]!,
+      pool.valuesByType
+        .get(pool.actorType)!
+        .find((actor) => compareGroundValues(actor, terms[0]!) !== 0)!,
+    ];
+    const pairs = actors.flatMap((actor) =>
+      resources.map((resource) => [actor, resource] as [GroundValue, GroundValue]),
+    );
+    for (const mode of ["correlated", "semi-join"] as const) {
+      for (const traversal of ["actor", "resource"] as const) {
+        request.operations.push({
+          ...exists,
+          id: `exists_${mode}_${traversal}`,
+          correlated: mode === "correlated",
+          mode,
+          traversal,
+          actorColumn: "actor_id",
+          resourceColumn: "resource_id",
+          pairs,
+          fragments: [
+            { action: exists.action },
+            { action: exists.action === "read" ? "write" : "read" },
+          ],
+        });
+      }
+    }
+  }
 }

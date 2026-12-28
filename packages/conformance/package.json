@@ -27,6 +27,7 @@
   "files": [
     "dist",
     "fixtures",
+    "scenarios",
     "README.md",
     "LICENSE",
     "NOTICE"

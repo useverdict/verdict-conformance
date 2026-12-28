@@ -89,10 +89,13 @@ export function mutatePolicyVd(rng: Prng, policy: string): { policyVd: string; m
     [3, "truncate"],
     [2, "garble-decl"],
     [2, "bad-table-type"],
+    [2, "bigint-entity"],
     [1, "bad-where-op"],
     [2, "cyclic-negation"],
     [2, "unbound-var"],
     [2, "arity-mismatch"],
+    [2, "zero-arity"],
+    [2, "excess-arity"],
     [1, "nul-byte"],
     [1, "lone-surrogate"],
     [1, "deep-parens"],
@@ -111,6 +114,8 @@ export function mutatePolicyVd(rng: Prng, policy: string): { policyVd: string; m
       if (index >= 0) lines[index] = lines[index]!.replace("declare", "deeclare");
       return { policyVd: lines.join("\n"), mutation };
     }
+    case "bigint-entity":
+      return { policyVd: INLINE_SQL_POLICY.replace('actor: "text"', 'actor: "bigint"'), mutation };
     case "bad-table-type": {
       const replaced = policy.replace(/: "[a-z]+"/, `: "not_a_sql_type"`);
       return { policyVd: replaced, mutation };
@@ -130,6 +135,13 @@ export function mutatePolicyVd(rng: Prng, policy: string): { policyVd: string; m
     case "unbound-var":
       return {
         policyVd: `${policy}\ndeclare ghost(User, Document);\nallow(u: User, "read", d: Document) if ghost(q, w);\n`,
+        mutation,
+      };
+    case "zero-arity":
+      return { policyVd: `${policy}\ndeclare neg_probe();\n`, mutation };
+    case "excess-arity":
+      return {
+        policyVd: `${policy}\ndeclare neg_probe(${Array.from({ length: rng.int(4, 6) }, () => "User").join(", ")});\n`,
         mutation,
       };
     case "arity-mismatch":
@@ -272,7 +284,6 @@ export function generateNegativeCase(seed: string): NegativeCase {
     seed: `neg-base-${seed}`,
     level,
     allowTimestamptz: false,
-    allowNullaryPredicates: false,
     ...(level === "physical-sql"
       ? { dialect: rng.bool(0.5) ? ("pg" as const) : ("sqlite" as const) }
       : {}),

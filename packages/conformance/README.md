@@ -1,6 +1,6 @@
 # `@useverdict/conformance`
 
-`@useverdict/conformance` is the portable differential fuzzing harness and CLI for Verdict SDKs. It generates deterministic `SemanticBundle` workloads, compares candidate SDK workers against [`@useverdict/oracle`](../oracle/README.md) in-process, shrinks failing cases via delta debugging, and replays fixed historical regressions in pure Node.js without a Lean 4 or Soufflé toolchain.
+`@useverdict/conformance` is the portable differential fuzzing harness and CLI for Verdict SDKs. It generates deterministic `SemanticBundle` workloads, runs bundled SQL scenario suites, compares candidate SDK workers against [`@useverdict/oracle`](../oracle/README.md) in-process, checks emitted SQL telemetry and query plans against structural gates and known-failure baselines, shrinks failing cases via delta debugging, and replays fixed historical regressions in pure Node.js without a Lean 4 or Soufflé toolchain.
 
 In [`useverdict/verdict-conformance`](https://github.com/useverdict/verdict-conformance), `@useverdict/oracle` and the shared workload generator are verified continuously against the Lean 4 `verdict-spec` executable specification and 64-bit Soufflé. SDK repositories pin `@useverdict/conformance` directly in pull request and `main`-branch CI workflows so compiler and adapter changes are checked against the certified reference semantics in seconds.
 
@@ -23,6 +23,14 @@ verdict-conformance level2 \
   --aot-worker "go-aot=./bin/drtworker --aot-batch --aot-mode both --aot-driver pgx" \
   --seeds 200 --aot-seeds 25 --strict
 
+# Scenarios: bundled SQL authorization corpus with strict telemetry, CST/EXPLAIN gates, and known-failure baseline enforcement
+verdict-conformance scenarios \
+  --dialect pg \
+  --worker "go-pgx=./bin/drtworker --stdio --adapter pgx" \
+  --manifest ./conformance-manifest.json \
+  --baseline ./conformance-baseline.json \
+  --require-telemetry
+
 # Negative: mutated .vd policies and host-SQL templates must return structured responses without panics or hangs
 verdict-conformance negative \
   --worker "go-negative=./bin/drtworker --negative-stdio" \
@@ -35,40 +43,178 @@ verdict-conformance reproducers \
   --negative-worker "go-negative=./bin/drtworker --negative-stdio"
 ```
 
-When a discrepancy occurs, `verdict-conformance` minimizes the failing `SemanticBundle` across requests, rules, facts, table rows, and candidate domains before writing `<target>-<seed>-<signature>.json` to `--out-dir` (`reproducers/` by default). Passing `--strict` treats every discrepancy, including modeled open SDK regressions, as a non-zero exit failure.
+In legacy `level1` and `level2` runs (without gate flags), a discrepancy causes `verdict-conformance` to minimize the failing `SemanticBundle` across requests, rules, facts, table rows, and candidate domains before writing `<target>-<seed>-<signature>.json` to `--out-dir` (`reproducers/` by default). Passing `--strict` treats every discrepancy, including modeled open SDK regressions, as a non-zero exit failure.
 
 ## Commands
 
-| Command       | Purpose                                                                                       | Key options                                                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `level1`      | Compare deductive evaluation (`authorize`, `enumerate`, `filter`, `query`) against the oracle | `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--seeds` (`200`), `--aot-seeds`, `--workers`, `--batch-size`, `--strict` |
-| `level2`      | Compare mapped physical SQL tables (`@table`, `@where`, `sql.exists`, `sql.enumerate`)        | `level1` options plus `--dialect pg\|sqlite` (`pg` default)                                                                 |
-| `negative`    | Mutate policies and host-SQL templates; fail on unhandled crashes, panics, or timeouts        | `--worker [name=]cmd`, `--seeds` (`1000`), `--timeout-ms` (`5000`), `--strict`, `--out-dir`, `--json`                       |
-| `reproducers` | Verify bundled historical regression fixtures (`go`, `ts`, or both when `--suite` is omitted) | `--suite go\|ts`, `--worker [name=]cmd`, `--negative-worker [name=]cmd`                                                     |
+| Command       | Purpose                                                                                       | Key options                                                                                                                                                                                                                     |
+| ------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `level1`      | Compare deductive evaluation (`authorize`, `enumerate`, `filter`, `query`) against the oracle | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--seeds` (`200`), `--aot-seeds`, `--workers`, `--batch-size`, `--strict`, `--baseline PATH`, `--manifest PATH`, `--require-telemetry` |
+| `level2`      | Compare mapped physical SQL tables (`@table`, `@where`, `sql.exists`, `sql.enumerate`)        | Same options as `level1`                                                                                                                                                                                                        |
+| `scenarios`   | Run the 19 committed `.vd` scenarios (38 `pg` and `sqlite` variants) in strict gate mode      | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--workers`, `--batch-size`, `--baseline PATH`, `--manifest PATH`, `--require-telemetry`, `--json`                                     |
+| `negative`    | Mutate policies and host-SQL templates; fail on unhandled crashes, panics, or timeouts        | `--worker [name=]cmd`, `--seeds` (`1000`), `--timeout-ms` (`5000`), `--strict`, `--out-dir`, `--json`                                                                                                                           |
+| `reproducers` | Verify bundled historical regression fixtures (`go`, `ts`, or both when `--suite` is omitted) | `--suite go\|ts`, `--worker [name=]cmd`, `--negative-worker [name=]cmd`                                                                                                                                                         |
+
+## SQL telemetry, gates, and baseline enforcement
+
+`scenarios` always runs in strict gate mode. `level1` and `level2` enter strict gate mode when you pass any of `--baseline`, `--manifest`, or `--require-telemetry`; otherwise they run in legacy mode. Passing gate flags to `negative` or `reproducers` exits with an error.
+
+In gate mode, the JSON summary includes `issues`, `skipped` (manifest-budget skip counts per target), `vectors` (per-target SQL shape metrics), `differences` (cross-target shape vector deltas), and `fatal` (`true` when `issues` is non-empty). When a worker returns an error response matched by an active baseline entry, `Gates.evaluate` returns `"baselined"` instead of `"failed"`; `verdict-conformance` campaigns (`runLevel1Campaign`, `runLevel2Campaign`, `runScenarios`) report those baselined errors under `scores[target].skipped` without incrementing the top-level `skipped` map or consuming the target's manifest skip budget.
+
+### Worker telemetry contract
+
+Workers may attach an optional `telemetry` object to each operation result in `requests[].operations[]`:
+
+```json
+{
+  "id": "exists",
+  "result": { "kind": "values", "values": [] },
+  "telemetry": {
+    "sql": ["SELECT ... WHERE c0 = $1"],
+    "paramCount": 1,
+    "explain": [{ "Plan": { "Node Type": "Index Scan", "Relation Name": "share_rows" } }]
+  }
+}
+```
+
+- `sql` must be an array of non-empty SQL strings. An empty array (`sql: []`) is valid only when `paramCount` is `0`, representing a static zero-query decision that bypasses SQL CST and EXPLAIN checks.
+- `paramCount` must be a non-negative integer.
+- `explain` is optional. For `pg`, pass the JSON array returned by `EXPLAIN (FORMAT JSON)`. For `sqlite`, pass a non-empty array of `EXPLAIN QUERY PLAN` rows where each entry is a detail string, a tuple with the detail string at index `3`, or an object with a `detail` string (including recursive `SETUP`/`RECURSIVE STEP` and `EXISTS`/`IN`/`ROW VALUE` subquery rows). Index-scan checks apply only to observed scans on bound columns leading a declared B-tree index (for PostgreSQL via `Index Cond`, `Bitmap Heap Scan` `Recheck Cond`, or a declared `Index Name` on the scan or child `Bitmap Index Scan`; for SQLite via the parenthesized `USING ... INDEX` or `PRIMARY KEY` condition, including `rowid` for `id`). Planner-pruned tables (such as constant `Result` plans) pass without failing `explain`.
+- When `--require-telemetry` is set (or `requireTelemetry: true` in the target manifest), every operation whose `result.kind` is not `"unsupported"` must include valid `telemetry`. When telemetry is optional and omitted (as with stock pinned SDK workers), gate mode still enforces semantic parity, skip budgets, and baseline checks, and skips CST, shape-vector, and EXPLAIN checks for those operations.
+
+### Target manifest (`--manifest`)
+
+Pass a JSON manifest to declare per-target skip budgets, telemetry requirements, deferred capabilities, skippable unsupported reasons, and skippable worker error codes:
+
+```json
+{
+  "targets": [
+    {
+      "target": "go-pgx",
+      "dialect": "pg",
+      "requireTelemetry": true,
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "deferred"
+      },
+      "skipCodes": ["UNSUPPORTED_BUNDLE"],
+      "skipMessages": ["unsupported capability"],
+      "skipReasons": ["context-relation"]
+    }
+  ]
+}
+```
+
+When `--manifest` is supplied, every active worker target name (including `<aot-worker>-specialized` and `<aot-worker>-shared`) must have a unique entry matching the run's `--dialect`. Entries for the other dialect are ignored.
+
+- `target`: Worker target name.
+- `dialect`: `"pg"` or `"sqlite"`.
+- `skipped`: Non-negative integer skip budget for the target. Exceeding it fails `skip-budget`.
+- `requireTelemetry` (optional): Boolean. Enforces telemetry for this target without requiring `--require-telemetry` globally.
+- `minVerifiedInlineOperations` (optional): Non-negative integer floor for verified inline `sql.*` operations on the target.
+- `capabilities` (optional): Map of `"inline-sql"`, `"aot-specialized"`, or `"aot-shared"` to `"active"` or `"deferred"`. Setting `"inline-sql": "deferred"` lets `sql.*` operations return `{ "kind": "unsupported", "reason": "..." }` against the target's skip budget instead of failing `<requestId>/<operationId>/unsupported`.
+- `skipCodes` (optional): Array of worker error codes (`response.error.code`) counted as skips against `skipped` instead of failing `error/<code>` or `telemetry`.
+- `skipMessages` (optional): Array of non-empty strings restricting `skipCodes` to exact `response.error.message` matches. When omitted, any error message with a listed code counts as a skip.
+- `skipReasons` (optional): Array of non-empty operation `unsupported` reason strings allowed on `sql.*` operations against the target's `skipped` budget instead of failing `<requestId>/<operationId>/unsupported` (`"mixed-storage-authorized-ids"` applies only to `sql.enumerate`).
+
+### Known-failure baseline (`--baseline`)
+
+Pass a JSON array of known failing checks to enforce a failure baseline across runs. The repository root ships `conformance-baseline.json` for tracking active baseline entries across CI runs.
+
+```json
+[
+  {
+    "target": "postgres-1to1",
+    "suite": "level1",
+    "seed_or_scenario": "level1-4",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  }
+]
+```
+
+Each entry must be unique and specify non-empty strings for `target`, `suite`, `seed_or_scenario`, and `check_id`, plus an optional `message` string on `error/*` checks. Standard CLI suites are `level1`, `level2-pg`, `level2-sqlite`, `scenarios-pg`, and `scenarios-sqlite`, and callers using `Gates` programmatically may also pass custom suite names (such as `parity`).
+
+- `message` (optional): Non-empty string allowed only when `check_id` starts with `error/`. Matches the exact first line of the worker diagnostic (`detail.split("\n", 1)[0]`), so a different diagnostic under the same error code fails the baseline.
+
+Gate mode enforces an exact match between observed failures and baseline entries for the active suite and targets:
+
+- **New failure:** A failing check without a baseline entry, or an `error/*` failure whose first diagnostic line disagrees with `message`, fails the run.
+- **Stale baseline:** A passing check that still appears in the baseline fails the run so fixed issues are removed immediately.
+- **Unevaluated baseline:** Any matching baseline entry not observed during the run fails at completion. Baseline seeds are automatically added to the run's replay set for `level1` and `level2` so entries outside `--seeds` are still verified.
+
+### Check IDs
+
+| Check ID                                | Scope     | Fails when                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `error/<code>`                          | Bundle    | Worker returns a non-skipped error code other than `INVALID_TELEMETRY`                                                                                                                                                                                                                                                                                                      |
+| `semantic`                              | Bundle    | Response request or operation shape (counts or IDs) does not match the bundle                                                                                                                                                                                                                                                                                               |
+| `skip-budget`                           | Bundle    | Target skipped bundle count exceeds its manifest `skipped` budget (default `0`)                                                                                                                                                                                                                                                                                             |
+| `telemetry`                             | Bundle    | Worker fails with `INVALID_TELEMETRY`                                                                                                                                                                                                                                                                                                                                       |
+| `<requestId>/<operationId>/unsupported` | Operation | Operation returns `unsupported` without a deferred `inline-sql` capability or matching `skipReasons` entry on a `sql.*` operation                                                                                                                                                                                                                                           |
+| `<requestId>/<operationId>/semantic`    | Operation | Operation result diverges from `@useverdict/oracle`                                                                                                                                                                                                                                                                                                                         |
+| `<requestId>/<operationId>/telemetry`   | Operation | Required operation telemetry is missing or fails shape validation (blank `sql` strings, negative/non-integer `paramCount`, or empty `sql` with `paramCount > 0`)                                                                                                                                                                                                            |
+| `<requestId>/<operationId>/parse`       | Operation | Emitted SQL fails CST parsing for the active dialect                                                                                                                                                                                                                                                                                                                        |
+| `<requestId>/<operationId>/native`      | Operation | Homogeneous, non-polymorphic `physical-sql` dependencies (excluding overloaded `sourceName`/`inputWildcards` shapes and `uuid` `@context` predicates) emit boxed term operations (`to_jsonb`, `json_extract`, `#>> '{}'`, non-literal/non-empty-source `t<N>_tag`) or `text` casts on non-text columns (exempting outer literal-tagged `filter` result serialization casts) |
+| `<requestId>/<operationId>/recursion`   | Operation | `WITH RECURSIVE` usage does not match dependency cycles (allowing staged nested recursive CTEs), lacks a recursive CTE, or exceeds the dependency cycle count across statements                                                                                                                                                                                             |
+| `<requestId>/<operationId>/cte`         | Operation | Non-recursive CTE count (excluding staged recursive wrappers and `VALUES`, outer-column, or parameter-backed `unnest`/`json_each`/`jsonb_array_elements` CTEs) exceeds shared and recursive-base dependencies across statements                                                                                                                                             |
+| `<requestId>/<operationId>/identity`    | Operation | Query contains a redundant `SELECT a.* FROM (SELECT ...) AS a` identity wrapper                                                                                                                                                                                                                                                                                             |
+| `<requestId>/<operationId>/binds`       | Operation | SQL placeholder count disagrees with `paramCount` or exceeds the multi-statement bound across host inputs/pairs, dual fragments, bound args, globals, context slots, `@where` comparison filters, and SQLite typed-input (`t<N>_typeCode`) slots                                                                                                                            |
+| `<requestId>/<operationId>/explain`     | Operation | Provided `explain` plan is malformed or scans an indexed action-specialized lookup table without an index condition or declared index matching a leading lookup column                                                                                                                                                                                                      |
+
+## Committed scenario corpus
+
+`scenarios(dialect)` loads 19 committed `.vd` scenarios (38 dialect variants: `policy.vd` for `pg` and `policy.sqlite.vd` for `sqlite`, plus `scenario.json` per scenario) under `scenarios/`. `parseScenarioPolicy(text, fixture)` parses committed policies independently of any SDK compiler, preserves the original source in `renderedPolicyVd`, supports both `@profile("authorization")` and `@profile("general")`, binds wildcard `deny` heads against `allow` tuples for enumeration, and performs typed specialization for overloaded predicates using `sourceName`, `inputWildcards`, and typed `relation` metadata on `query`, `prove`, and context facts (`GroundFact.relation`).
+
+## Workload generator and extended operations
+
+`generateBundle` samples PostgreSQL physical schemas across `"uuid"`, `"bigint"` (homogeneous `text` entity identities with `bigint` `int` columns), `"text"`, and `"mixed"` `storageProfile` variants with B-tree `indexes` metadata, includes recursive lineage rules (`parent`, `has_ancestor`, `has_role`), and mixes pure positive Horn bundles with multi-literal disjunction chains. All generated and rendered `.vd` predicates enforce arity 1 through 3 (`renderPolicyVd` throws outside that range), and `mutatePolicyVd` adds `"zero-arity"`, `"excess-arity"`, and `"bigint-entity"` negative mutations.
+
+Set `extendedOperations: true` on `GeneratorOptions` (or pass `extendedOperations = true` to `campaignBundle` / `campaignLevel2Bundle`) to append recursive positive and negative `prove` goals alongside paired dual-fragment `sql.exists` operations across `correlated`/`semi-join` and `actor`/`resource` traversal modes:
+
+- `compareCampaignResults` verifies `prove` certificates with `verifyProofWitness` (rejecting bare booleans) and accepts optional skips only for `"prove-unsupported"` on `prove` and `"paired-exists-unsupported"` on paired `sql.exists` (`isOptionalSkip`).
+- `crossOperationMismatch` enforces cross-mode parity across all supported paired `sql.exists` operations.
+- `composeExistsFragments` compiles dual `sql.exists` fragments into a single host-prefixed parameter array and validates both parameter offsets and emitted SQL placeholders.
 
 ## Programmatic API
 
-All campaign runners, deterministic generators, shrinkers, and NDJSON worker clients are exported from the package root:
+All campaign runners, scenario loaders, SQL shape and EXPLAIN analyzers, gate evaluators, deterministic generators, extended-operation helpers, shrinkers, and NDJSON worker clients are exported from the package root:
 
 ```ts
 import {
+  Gates,
+  analyzeExplain,
+  analyzeSql,
   campaignBundle,
+  campaignLevel2Bundle,
+  compareCampaignResults,
+  composeExistsFragments,
+  generateBundle,
+  parseScenarioPolicy,
+  readBaseline,
   runLevel1Campaign,
   runLevel2Campaign,
   runNegativeCampaign,
+  runScenarios,
+  scenarios,
   shrinkBundle,
+  validateTelemetry,
 } from "@useverdict/conformance";
 
-const summary = await runLevel1Campaign({
+const summary = await runScenarios({
+  dialect: "pg",
   workers: [
     {
-      name: "go-dynamic",
+      name: "go-pgx",
       executable: "./bin/drtworker",
-      args: ["--stdio"],
+      args: ["--stdio", "--adapter", "pgx"],
     },
   ],
-  seeds: 200,
-  strict: true,
+  manifest: "./conformance-manifest.json",
+  baseline: "./conformance-baseline.json",
+  requireTelemetry: true,
 });
 
 if (summary.fatal) {

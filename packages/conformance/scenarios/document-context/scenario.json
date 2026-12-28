@@ -1,0 +1,130 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "document_owners",
+      "columns": [
+        {
+          "name": "document_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "owner_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_document_owners_document_id",
+          "method": "btree",
+          "columns": ["document_id"]
+        },
+        {
+          "name": "idx_document_owners_owner_id",
+          "method": "btree",
+          "columns": ["owner_id"]
+        }
+      ],
+      "rows": [
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "draft"
+          },
+          "owner_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          }
+        },
+        {
+          "document_id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "notes"
+          },
+          "owner_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [
+        {
+          "predicate": "authenticated",
+          "terms": [
+            {
+              "kind": "identity",
+              "entityType": "User",
+              "id": "alice"
+            }
+          ]
+        }
+      ],
+      "operations": [
+        {
+          "id": "query_0",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "draft"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "anonymous",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "query_1",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "alice"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Document",
+                "id": "draft"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "query_0": true,
+    "query_1": false
+  }
+}

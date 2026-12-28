@@ -1,0 +1,97 @@
+{
+  "targets": [
+    {
+      "target": "go-aot-specialized-pgx",
+      "dialect": "pg",
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "go-aot-specialized-stdsql",
+      "dialect": "pg",
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "go-aot-shared-pgx",
+      "dialect": "pg",
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "go-aot-shared-stdsql",
+      "dialect": "pg",
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "go-pgx",
+      "dialect": "pg",
+      "skipped": 1,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "go-stdsql",
+      "dialect": "pg",
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "go-sqlgen-inline",
+      "dialect": "pg",
+      "skipped": 10,
+      "minVerifiedInlineOperations": 1,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      },
+      "skipReasons": ["context-relation", "mixed-storage-authorized-ids"],
+      "skipCodes": ["UNSUPPORTED_CAPABILITY"]
+    },
+    {
+      "target": "postgres-mapped",
+      "dialect": "pg",
+      "skipped": 1,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "sqlite-mapped",
+      "dialect": "sqlite",
+      "skipped": 1,
+      "capabilities": {
+        "inline-sql": "deferred",
+        "aot-specialized": "deferred",
+        "aot-shared": "deferred"
+      }
+    }
+  ]
+}

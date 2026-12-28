@@ -1,0 +1,33 @@
+@profile("general")
+@database("postgres")
+
+@table("tasks", id: "text")
+declare is_task(Task);
+
+@table("tasks", id: "text", completed: "boolean")
+declare is_completed(Task, true);
+
+@table("task_blockers", task_id: "text", prerequisite_id: "text")
+declare blocked_by(Task, Task);
+
+// Rules can use `not` on another rule's result (like `has_open_blocker`) as long as rules do not negate each other in a cycle.
+// Starting with `is_task(task)` ensures every task is checked, including unblocked ones like `Task:docs`.
+is_ready(task: Task) if
+  is_task(task) and
+  not is_completed(task, true) and
+  not has_open_blocker(task);
+
+// Find incomplete transitive blockers
+
+has_open_blocker(task: Task) if
+  requires_task(task, prereq: Task) and
+  not is_completed(prereq, true);
+
+requires_task(task: Task, prereq: Task) if
+  blocked_by(task, prereq);
+
+requires_task(task: Task, prereq: Task) if
+  blocked_by(task, mid: Task) and
+  requires_task(mid, prereq);
+
+// Try changing the Verdict query to `is_ready(Task:api)?` for a single-task readiness check.

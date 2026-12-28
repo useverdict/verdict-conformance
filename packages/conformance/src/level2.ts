@@ -2,9 +2,11 @@ import { evaluateBundle } from "@useverdict/oracle";
 import type { RequestResult, SemanticBundle } from "@useverdict/oracle";
 import { generateBundle } from "./generator.js";
 import type { TargetWorkerResponse } from "./worker.js";
-import { diffRequestResults } from "./worker.js";
+
 import {
   crossOperationMismatch,
+  compareCampaignResults,
+  isOptionalSkip,
   isBigintComparison,
   isMissingRelationRegression,
   isOuterColumnInitPlanRegression,
@@ -15,9 +17,14 @@ import type { Failure as Level2Failure } from "./level1.js";
  * (including mapped `timestamptz:s`/`timestamptz:ms` on logical `int` for PG seeds) with
  * cross-operation `authorize` parity checks appended per filter candidate.
  */
-export function campaignLevel2Bundle(seed: string, dialect: "pg" | "sqlite"): SemanticBundle {
+export function campaignLevel2Bundle(
+  seed: string,
+  dialect: "pg" | "sqlite",
+  extendedOperations = false,
+): SemanticBundle {
   const bundle = generateBundle({
     seed,
+    extendedOperations,
     level: "physical-sql",
     dialect,
     mappedTimestamptzInt: true,
@@ -58,8 +65,8 @@ export function assessLevel2Result(
 ): Level2Failure | null {
   if (!response.ok) return classifyLevel2Error(engine, bundle, response.error);
   const allowUnsupported = engine === "go-sqlgen-inline";
-  const detail = diffRequestResults(
-    "reference",
+  const detail = compareCampaignResults(
+    bundle,
     expected,
     engine,
     response.requests,
@@ -72,6 +79,7 @@ export function assessLevel2Result(
         if (output.result.kind !== "unsupported") continue;
         const op = bundle.requests[r]?.operations[o];
         const reason = output.result.reason;
+        if (isOptionalSkip(op, reason)) continue;
         if (
           !(
             reason === "context-relation" &&

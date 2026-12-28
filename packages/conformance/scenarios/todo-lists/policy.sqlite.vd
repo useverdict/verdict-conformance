@@ -1,0 +1,44 @@
+// `@profile("authorization")` enables `allow`/`deny` rules and `authorize(actor, action, resource)`.
+// `@database` picks the target SQL dialect.
+@profile("authorization")
+@database("sqlite")
+
+// `@table` maps an existing database table directly onto a predicate, so live rows
+// act as facts without syncing or copying data into a separate store.
+// List the columns with their SQL types in quotes; they line up left-to-right with `declare`.
+@table("lists", owner_id: "text", id: "text")
+declare is_owner(User, List);
+
+@table("list_shares", list_id: "text", user_id: "text")
+declare shared_with(List, User);
+
+// In Verdict, access is denied by default. Define one or more allow rules
+// to create access paths from your data. Allow rules are additive, so any
+// matching rule grants access unless a deny rule overrides it.
+
+// Allow both owners and invitees to read and edit a shared list.
+allow(user: User, "read", list: List) if
+  is_owner(user, list);
+
+allow(user: User, "read", list: List) if
+  shared_with(list, user);
+
+allow(user: User, "edit", list: List) if
+  is_owner(user, list);
+
+allow(user: User, "edit", list: List) if
+  shared_with(list, user);
+
+// Restrict sharing and deleting to the list owner.
+allow(user: User, "share", list: List) if
+  is_owner(user, list);
+
+allow(user: User, "delete", list: List) if
+  is_owner(user, list);
+
+// Try these in the query panel:
+//   1. Change Action to "delete" or "share" to see `list_shares` disappear from the SQL.
+//   2. Switch to Filter WHERE to generate a WHERE predicate for your own list query.
+//   3. Switch to Enumerate to fetch every authorized list ID directly.
+
+// Inline `test` blocks run in memory against their own facts without querying a database.

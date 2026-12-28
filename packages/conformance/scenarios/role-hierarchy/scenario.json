@@ -1,0 +1,255 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "workspace_roles",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "workspace_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_workspace_roles_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_workspace_roles_role",
+          "method": "btree",
+          "columns": ["role"]
+        },
+        {
+          "name": "idx_workspace_roles_workspace_id",
+          "method": "btree",
+          "columns": ["workspace_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "role": {
+            "kind": "string",
+            "value": "admin"
+          },
+          "workspace_id": {
+            "kind": "identity",
+            "entityType": "Workspace",
+            "id": "engineering"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "role": {
+            "kind": "string",
+            "value": "viewer"
+          },
+          "workspace_id": {
+            "kind": "identity",
+            "entityType": "Workspace",
+            "id": "engineering"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "documents",
+      "columns": [
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "workspace_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_documents_id",
+          "method": "btree",
+          "columns": ["id"]
+        },
+        {
+          "name": "idx_documents_workspace_id",
+          "method": "btree",
+          "columns": ["workspace_id"]
+        }
+      ],
+      "rows": [
+        {
+          "id": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          },
+          "workspace_id": {
+            "kind": "identity",
+            "entityType": "Workspace",
+            "id": "engineering"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "delete",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "authorize_3",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "edit",
+          "resource": {
+            "kind": "identity",
+            "entityType": "Document",
+            "id": "handbook"
+          }
+        },
+        {
+          "id": "filter_4",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_5",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resourceType": "Document"
+        },
+        {
+          "id": "sql_exists_6",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_7",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resourceType": "Document",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "Document",
+              "id": "handbook"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": true,
+    "authorize_2": true,
+    "authorize_3": false
+  }
+}

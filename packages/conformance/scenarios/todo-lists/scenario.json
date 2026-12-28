@@ -1,0 +1,289 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "lists",
+      "columns": [
+        {
+          "name": "owner_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_lists_owner_id",
+          "method": "btree",
+          "columns": ["owner_id"]
+        },
+        {
+          "name": "idx_lists_id",
+          "method": "btree",
+          "columns": ["id"]
+        }
+      ],
+      "rows": [
+        {
+          "owner_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "id": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "list_shares",
+      "columns": [
+        {
+          "name": "list_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_list_shares_list_id",
+          "method": "btree",
+          "columns": ["list_id"]
+        },
+        {
+          "name": "idx_list_shares_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        }
+      ],
+      "rows": [
+        {
+          "list_id": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          },
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "authorize_0",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_1",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "share",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_2",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "delete",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_3",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_4",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "edit",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_5",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "share",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_6",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "bob"
+          },
+          "action": "delete",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "authorize_7",
+          "kind": "authorize",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "carol"
+          },
+          "action": "read",
+          "resource": {
+            "kind": "identity",
+            "entityType": "List",
+            "id": "groceries"
+          }
+        },
+        {
+          "id": "filter_8",
+          "kind": "filter",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "candidates": [
+            {
+              "kind": "identity",
+              "entityType": "List",
+              "id": "groceries"
+            }
+          ]
+        },
+        {
+          "id": "enumerate_9",
+          "kind": "enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resourceType": "List"
+        },
+        {
+          "id": "sql_exists_10",
+          "kind": "sql.exists",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "correlated": true,
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "List",
+              "id": "groceries"
+            }
+          ]
+        },
+        {
+          "id": "sql_enumerate_11",
+          "kind": "sql.enumerate",
+          "actor": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "alice"
+          },
+          "action": "edit",
+          "resourceType": "List",
+          "candidateDomain": [
+            {
+              "kind": "identity",
+              "entityType": "List",
+              "id": "groceries"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "authorize_0": true,
+    "authorize_1": true,
+    "authorize_2": true,
+    "authorize_3": true,
+    "authorize_4": true,
+    "authorize_5": false,
+    "authorize_6": false,
+    "authorize_7": false
+  }
+}

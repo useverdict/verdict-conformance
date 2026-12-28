@@ -1,0 +1,189 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "approvers",
+      "columns": [
+        {
+          "name": "user_id",
+          "sqlType": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "invoice_id",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_approvers_user_id",
+          "method": "btree",
+          "columns": ["user_id"]
+        },
+        {
+          "name": "idx_approvers_invoice_id",
+          "method": "btree",
+          "columns": ["invoice_id"]
+        }
+      ],
+      "rows": [
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000001"
+          },
+          "invoice_id": {
+            "kind": "identity",
+            "entityType": "Invoice",
+            "id": "open"
+          }
+        },
+        {
+          "user_id": {
+            "kind": "identity",
+            "entityType": "User",
+            "id": "00000000-0000-0000-0000-000000000001"
+          },
+          "invoice_id": {
+            "kind": "identity",
+            "entityType": "Invoice",
+            "id": "closed"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "invoice_status",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "amount",
+          "sqlType": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "open",
+          "sqlType": "boolean",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_invoice_status_invoice_id",
+          "method": "btree",
+          "columns": ["invoice_id"]
+        },
+        {
+          "name": "idx_invoice_status_amount",
+          "method": "btree",
+          "columns": ["amount"]
+        },
+        {
+          "name": "idx_invoice_status_open",
+          "method": "btree",
+          "columns": ["open"]
+        }
+      ],
+      "rows": [
+        {
+          "invoice_id": {
+            "kind": "identity",
+            "entityType": "Invoice",
+            "id": "open"
+          },
+          "amount": {
+            "kind": "int",
+            "value": "9223372036854775807"
+          },
+          "open": {
+            "kind": "bool",
+            "value": true
+          }
+        },
+        {
+          "invoice_id": {
+            "kind": "identity",
+            "entityType": "Invoice",
+            "id": "closed"
+          },
+          "amount": {
+            "kind": "int",
+            "value": "17"
+          },
+          "open": {
+            "kind": "bool",
+            "value": false
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "query_0",
+          "kind": "query",
+          "predicate": "approval_amount",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "00000000-0000-0000-0000-000000000001"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Invoice",
+                "id": "open"
+              }
+            },
+            {
+              "free": "amount"
+            }
+          ]
+        },
+        {
+          "id": "query_1",
+          "kind": "query",
+          "predicate": "approval_amount",
+          "args": [
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "User",
+                "id": "00000000-0000-0000-0000-000000000001"
+              }
+            },
+            {
+              "bound": {
+                "kind": "identity",
+                "entityType": "Invoice",
+                "id": "closed"
+              }
+            },
+            {
+              "bound": {
+                "kind": "int",
+                "value": "17"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "query_1": false
+  }
+}

@@ -1,0 +1,240 @@
+[
+  {
+    "target": "postgres-1to1",
+    "suite": "level1",
+    "seed_or_scenario": "level1-11",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "level1",
+    "seed_or_scenario": "level1-17",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "level1",
+    "seed_or_scenario": "level1-4",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "level1",
+    "seed_or_scenario": "level1-6",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "level1",
+    "seed_or_scenario": "level1-8",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "level2-pg",
+    "seed_or_scenario": "level2-pg-0",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_2/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "level2-pg",
+    "seed_or_scenario": "level2-pg-10",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "level2-pg",
+    "seed_or_scenario": "level2-pg-5",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_2/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-10",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-100",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-107",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-19",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-22",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-23",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-29",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-34",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-39",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_2/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-46",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-48",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-53",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-59",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-66",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-76",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-80",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-82",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-86",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_1/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-1to1",
+    "suite": "parity",
+    "seed_or_scenario": "l1-parity-99",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "parity",
+    "seed_or_scenario": "l2-probe-45",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "parity",
+    "seed_or_scenario": "l2-probe-55",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "parity",
+    "seed_or_scenario": "l2-probe-63",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "parity",
+    "seed_or_scenario": "l2-probe-76",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "req_0/sqle_4 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "scenarios-pg",
+    "seed_or_scenario": "blocked-tasks",
+    "check_id": "error/UNSUPPORTED_BUNDLE",
+    "message": "@useverdict/*@0.3.0 authorization profile enforces fact_only negation (negated derived predicate \"has_open_blocker\")"
+  },
+  {
+    "target": "postgres-mapped",
+    "suite": "scenarios-pg",
+    "seed_or_scenario": "nested-folders",
+    "check_id": "error/EVALUATION_ERROR",
+    "message": "request/sql_exists_5 sql.exists [nonlinear-recursion]: EngineError: A recursive SELECT requires more than one working relation reference."
+  },
+  {
+    "target": "sqlite-mapped",
+    "suite": "scenarios-sqlite",
+    "seed_or_scenario": "blocked-tasks",
+    "check_id": "error/UNSUPPORTED_BUNDLE",
+    "message": "@useverdict/*@0.3.0 authorization profile enforces fact_only negation (negated derived predicate \"has_open_blocker\")"
+  }
+]

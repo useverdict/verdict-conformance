@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
-import type { WorkerRequest, WorkerResponse } from "@useverdict/oracle";
+import type { WorkerRequest } from "@useverdict/oracle";
+import type { TargetWorkerResponse } from "@useverdict/conformance";
 import { isLevel1SupportedByTs, isLevel2SupportedByTs } from "./capabilities.js";
 import type { TsBackend } from "./capabilities.js";
 import { evaluateNegativeVd } from "./negative.js";
@@ -152,7 +153,7 @@ async function main(): Promise<void> {
     for await (const line of rl) {
       if (!line.trim()) continue;
       let id = "";
-      let response: WorkerResponse;
+      let response: TargetWorkerResponse;
       try {
         const request = JSON.parse(line) as WorkerRequest;
         if (typeof request?.id !== "string" || !request.bundle) {
@@ -173,15 +174,36 @@ async function main(): Promise<void> {
             },
           };
         } else {
+          const bundle = {
+            ...request.bundle,
+            requests: request.bundle.requests.map((r) => ({
+              ...r,
+              operations: r.operations.filter((op) => op.kind !== "prove"),
+            })),
+          };
           const requests =
             backend === "sqlite-split"
-              ? evaluateWithSqliteSplit(request.bundle)
+              ? evaluateWithSqliteSplit(bundle)
               : backend === "postgres-1to1"
-                ? await pg1to1Worker!.evaluate(request.bundle)
+                ? await pg1to1Worker!.evaluate(bundle)
                 : backend === "sqlite-mapped"
-                  ? evaluateWithSqliteMapped(request.bundle)
-                  : await pgMappedWorker!.evaluate(request.bundle);
-          response = { id, ok: true, requests };
+                  ? evaluateWithSqliteMapped(bundle)
+                  : await pgMappedWorker!.evaluate(bundle);
+          response = {
+            id,
+            ok: true,
+            requests: requests.map((r, i) => ({
+              id: r.id,
+              operations: request.bundle.requests[i]!.operations.map((op) =>
+                op.kind === "prove"
+                  ? {
+                      id: op.id,
+                      result: { kind: "unsupported" as const, reason: "prove-unsupported" },
+                    }
+                  : r.operations.find((item) => item.id === op.id)!,
+              ),
+            })),
+          };
         }
       } catch (error) {
         response = {

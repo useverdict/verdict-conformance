@@ -1,0 +1,39 @@
+@database("sqlite")
+
+@table("project_roles", actor_id: "text", role: "text", project_id: "text")
+declare role(User, string, Project);
+@table("project_documents", document_id: "text", project_id: "text")
+declare belongs_to(Document, Project);
+@table("document_blocks", document_id: "text")
+declare blocked(Document);
+@table("project_levels", actor_id: "text", level: "integer", project_id: "text")
+declare rank(User, int, Project);
+@table("project_labels", actor_id: "text", label: "text", project_id: "text")
+declare rank(User, string, Project);
+@table("assignments", project_id: "text", role: "text", state: "text")
+declare assignment(Project, string, string);
+
+can_edit(actor: User, document: Document) if
+  role(actor, name, project) and
+  (name = "admin" or name = "editor") and
+  belongs_to(document, project);
+
+allow(actor, "edit", document) if can_edit(actor, document);
+
+conditional(actor, document) if
+  belongs_to(document, project) and
+  (role(actor, "admin", project) or (role(actor, "editor", project) and not blocked(document)));
+
+paired(project) if
+  assignment(project, "admin", "active") or assignment(project, "editor", "pending");
+
+mixed(actor, project) if
+  rank(actor, "1", project) or rank(actor, 1, project);
+
+repeated(actor, project) if
+  role(actor, "admin", project) or role(actor, "admin", project) or role(actor, "editor", project);
+
+duplicate_grants(actor, document) if belongs_to(document, project) and repeated(actor, project);
+
+readable(actor, project) if role(actor, "admin", project) or role(actor, "editor's", project);
+readable_document(actor, document) if belongs_to(document, project) and readable(actor, project);

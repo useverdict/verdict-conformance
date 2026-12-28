@@ -1,0 +1,159 @@
+{
+  "physicalTables": [
+    {
+      "tableName": "grants",
+      "columns": [
+        {
+          "name": "actor",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "folder",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_grants_actor",
+          "method": "btree",
+          "columns": ["actor"]
+        },
+        {
+          "name": "idx_grants_folder",
+          "method": "btree",
+          "columns": ["folder"]
+        }
+      ],
+      "rows": [
+        {
+          "actor": {
+            "kind": "string",
+            "value": "alice"
+          },
+          "folder": {
+            "kind": "string",
+            "value": "root"
+          }
+        }
+      ]
+    },
+    {
+      "tableName": "parents",
+      "columns": [
+        {
+          "name": "child",
+          "sqlType": "text",
+          "nullable": true
+        },
+        {
+          "name": "parent",
+          "sqlType": "text",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_parents_child",
+          "method": "btree",
+          "columns": ["child"]
+        },
+        {
+          "name": "idx_parents_parent",
+          "method": "btree",
+          "columns": ["parent"]
+        }
+      ],
+      "rows": [
+        {
+          "child": {
+            "kind": "string",
+            "value": "child"
+          },
+          "parent": {
+            "kind": "string",
+            "value": "root"
+          }
+        },
+        {
+          "child": {
+            "kind": "string",
+            "value": "orphan"
+          },
+          "parent": {
+            "kind": "string",
+            "value": "elsewhere"
+          }
+        }
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "request",
+      "runtimeBindings": {},
+      "contextFacts": [],
+      "operations": [
+        {
+          "id": "query_0",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "string",
+                "value": "alice"
+              }
+            },
+            {
+              "bound": {
+                "kind": "string",
+                "value": "child"
+              }
+            }
+          ]
+        },
+        {
+          "id": "query_1",
+          "kind": "query",
+          "predicate": "allow",
+          "args": [
+            {
+              "bound": {
+                "kind": "string",
+                "value": "alice"
+              }
+            },
+            {
+              "bound": {
+                "kind": "string",
+                "value": "orphan"
+              }
+            }
+          ]
+        },
+        {
+          "id": "query_2",
+          "kind": "query",
+          "predicate": "has_access",
+          "args": [
+            {
+              "bound": {
+                "kind": "string",
+                "value": "alice"
+              }
+            },
+            {
+              "free": "folder"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assertions": {
+    "query_0": true,
+    "query_1": false
+  }
+}

@@ -27,6 +27,7 @@
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/pg": "^8.15.5",
+    "@useverdict/conformance": "workspace:*",
     "verdict-conformance-fuzzer": "workspace:*"
   }
 }

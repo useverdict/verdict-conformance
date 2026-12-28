@@ -26,7 +26,7 @@ function int64(value: unknown): boolean {
   );
 }
 
-function validateValue(value: GroundValue): void {
+export function validateValue(value: GroundValue): void {
   requireValid(isObject(value), "Invalid ground value");
   switch (value.kind) {
     case "identity":
@@ -149,7 +149,11 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
     "Duplicate declaration",
   );
   for (const p of predicates) {
-    requireValid(p.name !== "allow" && p.name !== "deny", "Reserved authorization predicate");
+    requireValid(
+      (p.name !== "allow" && p.name !== "deny") ||
+        (Array.isArray(p.argTypes) && p.argTypes.length !== 3),
+      "Reserved authorization predicate",
+    );
     requireValid(
       typeof p.name === "string" &&
         ["fact", "derived"].includes(p.kind) &&
@@ -194,7 +198,7 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
   const checkAtom = (predicate: string, terms: RuleTerm[]) => {
     requireValid(typeof predicate === "string" && Array.isArray(terms), "Invalid atom");
     const actual = terms.map(checkTerm);
-    if (predicate === "allow" || predicate === "deny") {
+    if ((predicate === "allow" || predicate === "deny") && !pred.has(predicate)) {
       requireValid(
         actual.length === 3 &&
           actual[1] === "string" &&
@@ -298,13 +302,13 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
   strataFor([...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies]);
   const checkFact = (fact: SemanticBundle["groundFacts"][number], context: boolean) => {
     requireValid(isObject(fact) && Array.isArray(fact.terms), "Invalid fact");
-    const declaration = pred.get(fact.predicate);
+    const declaration = pred.get(fact.relation ?? fact.predicate);
     requireValid(
       declaration?.kind === "fact" && (!context || declaration.acceptContext === true),
       "Invalid fact predicate",
     );
     checkAtom(
-      fact.predicate,
+      fact.relation ?? fact.predicate,
       fact.terms.map((value) => ({ kind: "const", value })),
     );
   };
@@ -349,6 +353,23 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
           typeof column.nullable === "boolean",
         "Invalid column",
       );
+    if (table.indexes !== undefined) {
+      const columns = new Set(table.columns.map((column) => column.name));
+      requireValid(
+        Array.isArray(table.indexes) &&
+          table.indexes.every(
+            (index) =>
+              isObject(index) &&
+              typeof index.name === "string" &&
+              index.name.length > 0 &&
+              index.method === "btree" &&
+              Array.isArray(index.columns) &&
+              index.columns.length > 0 &&
+              index.columns.every((column) => columns.has(column)),
+          ),
+        "Invalid physical index",
+      );
+    }
     for (const row of table.rows) {
       requireValid(isObject(row), "Invalid table row");
       for (const [, cell] of Object.entries(row)) if (cell !== null) validateValue(cell);
@@ -374,6 +395,25 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       mapping.columns.every((c) => columns.has(c.column)),
       "Unknown mapped column",
     );
+    for (const mapped of mapping.columns) {
+      const physical = table.columns.find((c) => c.name === mapped.column)!.sqlType;
+      const entity = entities.includes(mapped.termType);
+      if (entity || mapped.termType === "string")
+        requireValid(["text", "varchar", "uuid"].includes(physical), "Invalid physical type");
+      if (mapped.termType === "int")
+        requireValid(
+          ["integer", "bigint", "timestamptz:s", "timestamptz:ms"].includes(physical),
+          "Invalid physical type",
+        );
+      if (entity)
+        for (const row of table.rows) {
+          const cell = Object.hasOwn(row, mapped.column) ? row[mapped.column] : null;
+          requireValid(
+            cell == null || cell.kind === "string" || cell.kind === "identity",
+            "Invalid entity cell",
+          );
+        }
+    }
     if (mapping.where !== undefined) checkWhere(mapping.where, columns);
   }
   for (const request of bundle.requests) {
@@ -390,8 +430,22 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
     request.contextFacts.forEach((fact) => checkFact(fact, true));
     for (const operation of request.operations) {
       requireValid(isObject(operation) && typeof operation.id === "string", "Invalid operation ID");
+      if (operation.kind === "prove") {
+        const declaration = pred.get(operation.relation ?? operation.predicate);
+        requireValid(
+          declaration &&
+            Array.isArray(operation.terms) &&
+            declaration.argTypes.length === operation.terms.length,
+          "Invalid proof goal",
+        );
+        operation.terms.forEach((value, i) => {
+          validateValue(value);
+          requireValid(valueType(value) === declaration.argTypes[i], "Invalid proof goal type");
+        });
+        continue;
+      }
       if (operation.kind === "query") {
-        const declaration = pred.get(operation.predicate);
+        const declaration = pred.get(operation.relation ?? operation.predicate);
         requireValid(
           declaration &&
             Array.isArray(operation.args) &&
@@ -432,6 +486,43 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
           operation.candidates.forEach(validateValue);
           break;
         case "sql.exists":
+          requireValid(
+            (operation.mode === undefined) === (operation.pairs === undefined),
+            "Invalid paired mode",
+          );
+          if (operation.pairs !== undefined) {
+            requireValid(
+              Array.isArray(operation.pairs) &&
+                operation.pairs.every((pair) => Array.isArray(pair) && pair.length === 2),
+              "Invalid correlation pairs",
+            );
+            for (const pair of operation.pairs) pair.forEach(validateValue);
+            requireValid(
+              typeof operation.actorColumn === "string" &&
+                typeof operation.resourceColumn === "string" &&
+                operation.actorColumn !== operation.resourceColumn &&
+                operation.actorColumn &&
+                operation.resourceColumn,
+              "Invalid correlation columns",
+            );
+          }
+          if (operation.fragments !== undefined)
+            requireValid(
+              operation.pairs &&
+                Array.isArray(operation.fragments) &&
+                operation.fragments.length === 2 &&
+                operation.fragments.every(
+                  (fragment) => isObject(fragment) && typeof fragment.action === "string",
+                ),
+              "Invalid fragments",
+            );
+          if (operation.mode !== undefined)
+            requireValid(
+              operation.mode === (operation.correlated ? "correlated" : "semi-join"),
+              "Invalid correlation mode",
+            );
+          if (operation.traversal !== undefined)
+            requireValid(["actor", "resource"].includes(operation.traversal), "Invalid traversal");
           requireValid(typeof operation.correlated === "boolean", "Invalid correlated flag");
           requireValid(Array.isArray(operation.candidateDomain), "Invalid candidate domain");
           operation.candidateDomain.forEach(validateValue);

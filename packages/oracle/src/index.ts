@@ -7,5 +7,5 @@ export {
   uniqueTuples,
 } from "./canonical.js";
 export { projectTables } from "./mapping.js";
-export { evaluateBundle } from "./evaluator.js";
+export { evaluateBundle, verifyProofWitness } from "./evaluator.js";
 export { validateSemanticBundle } from "./validate.js";

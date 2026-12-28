@@ -1,0 +1,35 @@
+@profile("authorization")
+@database("postgres")
+
+// `$now` is a runtime variable passed per request (tests set it with `let`).
+declare $now: int;
+
+@table("tenant_roles", user_id: "text", role: "text", tenant_id: "text")
+declare has_role(User, string, Tenant);
+
+@table("tenant_members", user_id: "text", tenant_id: "text", suspended: "boolean")
+declare is_suspended(User, Tenant, true);
+
+@table("documents", id: "text", tenant_id: "text")
+declare in_tenant(Document, Tenant);
+
+@table("documents", id: "text", expires_at: "integer")
+declare expires_at(Document, int);
+
+// `@context` facts are supplied per request (such as JWT claims) instead of living in a database table.
+@context
+declare has_token_group(User, Group);
+
+allow(user: User, "read", doc: Document) if
+  in_tenant(doc, tenant: Tenant) and
+  has_role(user, "editor", tenant) and
+  has_token_group(user, Group:editors) and
+  expires_at(doc, deadline: int) and
+  $now < deadline;
+
+// Use `_` to match any action in a blanket tenant-scoped `deny` rule.
+deny(user: User, _, doc: Document) if
+  in_tenant(doc, tenant: Tenant) and
+  is_suspended(user, tenant, true);
+
+// Try switching to Filter WHERE or Enumerate to see how `@context` and `$now` appear in list queries.

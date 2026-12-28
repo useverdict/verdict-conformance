@@ -6,10 +6,10 @@ In [`useverdict/verdict-conformance`](https://github.com/useverdict/verdict-conf
 
 ## Programmatic use
 
-`evaluateBundle` validates and synchronously evaluates a v1 `SemanticBundle`, returning one `RequestResult` per request. `validateSemanticBundle` validates an unknown payload and narrows its TypeScript type without running evaluation.
+`evaluateBundle` validates and synchronously evaluates a v1 `SemanticBundle`, returning one `RequestResult` per request. `validateSemanticBundle` validates an unknown payload and narrows its TypeScript type without running evaluation. `verifyProofWitness` validates a `prove` goal against the bundle and request, checks `witness.value` against the full stratified closure, and replays ordered positive derivation steps against base facts, context facts, and positive rule branches.
 
 ```ts
-import { evaluateBundle, validateSemanticBundle } from "@useverdict/oracle";
+import { evaluateBundle, validateSemanticBundle, verifyProofWitness } from "@useverdict/oracle";
 
 const payload: unknown = JSON.parse(rawJson);
 validateSemanticBundle(payload);
@@ -17,7 +17,13 @@ validateSemanticBundle(payload);
 const results = evaluateBundle(payload);
 ```
 
-All v1 `SemanticBundle` wire types (`SemanticBundle`, `GroundValue`, `RequestResult`, `OperationResult`, `WorkerRequest`, `WorkerResponse`) are exported from the package root. Signed 64-bit integers and timestamp epoch microseconds are encoded as decimal strings on the wire so values outside JavaScript's `Number.MAX_SAFE_INTEGER` don't lose precision.
+For `verifyProofWitness(bundle, request, goal, witness)`:
+
+- A negative decision (`witness.value === false`) requires `steps: []`.
+- A positive decision (`witness.value === true`) accepts `steps: []` only when `goal` is not positively derivable without negation.
+- Otherwise, each step in `witness.steps` must be a base fact, context fact, or head of a positive rule branch enabled by earlier steps, and `goal` must appear in `witness.steps`.
+
+All v1 `SemanticBundle` wire types (`SemanticBundle`, `GroundValue`, `ProveOperation`, `ProofWitness`, `RequestResult`, `OperationResult`, `WorkerRequest`, `WorkerResponse`) are exported from the package root. Signed 64-bit integers and timestamp epoch microseconds are encoded as decimal strings on the wire so values outside JavaScript's `Number.MAX_SAFE_INTEGER` don't lose precision.
 
 ## Evaluated semantics
 
@@ -25,18 +31,19 @@ All v1 `SemanticBundle` wire types (`SemanticBundle`, `GroundValue`, `RequestRes
 - **Physical table projection:** Applies table filters in memory, drops rows with `NULL` or missing mapped columns, projects typed entity identities, and deduplicates projected facts.
 - **Authorization and isolation:** Enforces default-deny with explicit deny dominance, computing an isolated closure per request from its runtime bindings and context facts.
 - **Canonical ordering:** Sorts and deduplicates set-valued results (numeric order for 64-bit integers and timestamps, UTF-8 byte order for strings). `filter` preserves input candidate order and duplicates.
-- **Strict validation:** Rejects undeclared references, unsafe rules, mismatched operand types, invalid global bindings, ineligible context facts, and unstratifiable negation before evaluation.
+- **Strict validation:** Rejects undeclared references, unsafe rules, mismatched operand types, invalid global bindings, ineligible context facts, malformed B-tree `indexes` metadata on `physicalTables`, invalid physical column-type or entity-cell mappings (entity/`string` columns must be `text`/`varchar`/`uuid`, `int` columns must be `integer`/`bigint`/`timestamptz:s`/`timestamptz:ms`, non-null entity cells must be `string` or `identity`), invalid `prove` or paired `sql.exists` fields, and unstratifiable negation before evaluation.
 
 Supported request operations:
 
-| Operation `kind` | Result `kind` | Behavior                                                                                |
-| ---------------- | ------------- | --------------------------------------------------------------------------------------- |
-| `authorize`      | `boolean`     | `true` if an allow tuple is derived and no matching deny tuple is derived               |
-| `enumerate`      | `values`      | Canonical set of authorized resources of the requested entity type                      |
-| `filter`         | `values`      | Authorized subset of input candidates, preserving input order and duplicates            |
-| `sql.exists`     | `values`      | Canonical set of authorized members from `candidateDomain`                              |
-| `sql.enumerate`  | `values`      | Canonical set of authorized members from `candidateDomain` of the requested entity type |
-| `query`          | `tuples`      | Canonical set of tuples projected onto the operation's free variables                   |
+| Operation `kind` | Result `kind`        | Behavior                                                                                                                                                                         |
+| ---------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authorize`      | `boolean`            | `true` if an allow tuple is derived and no matching deny tuple is derived                                                                                                        |
+| `enumerate`      | `values`             | Canonical set of authorized resources of the requested entity type                                                                                                               |
+| `filter`         | `values`             | Authorized subset of input candidates, preserving input order and duplicates                                                                                                     |
+| `sql.exists`     | `values` or `tuples` | Canonical set of authorized members from `candidateDomain`, or canonical `[actor, resource, ...bools]` tuples when paired `pairs` (and optional `fragments`) are set             |
+| `sql.enumerate`  | `values`             | Canonical set of authorized members from `candidateDomain` of the requested entity type                                                                                          |
+| `prove`          | `boolean` (`proof`)  | `evaluateBundle` returns `boolean` membership of the bound fact in the derived closure; callers verify worker `ProofWitness` (`kind: "proof"`) results with `verifyProofWitness` |
+| `query`          | `tuples`             | Canonical set of tuples projected onto the operation's free variables                                                                                                            |
 
 ## Worker protocol (`--stdio`)
 

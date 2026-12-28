@@ -159,6 +159,14 @@ test("projects entity cells, filters NULL and where conditions, and deduplicates
     },
   ];
   expect(projectTables(bundle)).toEqual([{ predicate: "edge", terms: [entity("a"), entity("b")] }]);
+  bundle.groundFacts = [];
+  const table = bundle.physicalTables[0]!;
+  table.columns[0]!.sqlType = "bigint";
+  expect(() => validateSemanticBundle(bundle)).toThrow("Invalid physical type");
+  table.columns[0]!.sqlType = "text";
+  table.rows[0]!.src = { kind: "int", value: "1" };
+  expect(() => validateSemanticBundle(bundle)).toThrow("Invalid entity cell");
+  expect(projectTables(bundle)[0]!.terms[0]).toEqual({ kind: "int", value: "1" });
 });
 test("binds equality and isolates requests with context facts", () => {
   const bundle = fixture();
@@ -404,4 +412,38 @@ test("treats absent constructor columns as null during physical projection", () 
   expect(projectTables(bundle)).toEqual([{ predicate: "edge", terms: [entity("a"), entity("b")] }]);
   bundle.declarations.tables[0]!.columns[0]!.column = "constructor";
   expect(projectTables(bundle)).toEqual([]);
+});
+
+test("checks grounded witnesses in order and permits omission for comparison-only paths", async () => {
+  const { verifyProofWitness } = await import("../src/index.js");
+  const bundle = fixture();
+  const goal = { predicate: "reach", terms: [entity("a"), entity("b")] };
+  const op = { id: "proof", kind: "prove", ...goal } as const;
+  const request = bundle.requests[0]!;
+  request.operations = [op];
+  const check = (steps: typeof bundle.groundFacts, value = true) =>
+    verifyProofWitness(bundle, request, op, { kind: "proof", value, steps });
+  const edge = bundle.groundFacts[0]!;
+  expect(check([edge, goal])).toBe(true);
+  const back = bundle.groundFacts[1]!;
+  const cycle = { predicate: "step", terms: [entity("a"), entity("a")] };
+  const self = { predicate: "reach", terms: cycle.terms };
+  const alternative = { predicate: "step", terms: goal.terms };
+  expect(check([edge, goal, back, cycle, self, alternative])).toBe(true);
+  expect(check([cycle, self, alternative, goal])).toBe(false);
+  expect(check([edge, goal, { predicate: "reach", terms: [entity("c"), entity("a")] }])).toBe(
+    false,
+  );
+  expect(check([goal, edge])).toBe(false);
+  expect(check([edge])).toBe(false);
+  expect(check([])).toBe(false);
+  expect(check([], false)).toBe(false);
+  bundle.rules.helpers[0]!.body = and(atom("edge", x, y), {
+    kind: "cmp",
+    op: "eq",
+    left: x,
+    right: x,
+  });
+  expect(check([])).toBe(true);
+  expect(check([goal])).toBe(false);
 });

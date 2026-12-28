@@ -1,4 +1,6 @@
 import {
+  Gates,
+  replaySeeds,
   recordPassingResult,
   assessLevel2Result,
   campaignLevel2Bundle,
@@ -43,6 +45,8 @@ export type Level2Engine = (typeof ENGINES)[number];
 type Score = CampaignScore & { elapsedMs: number; skipReasons: Record<string, number> };
 
 export type Level2Options = {
+  baseline?: string;
+  manifest?: string;
   sdk?: SdkFilter;
   /** PostgreSQL Level 2 seeds (`core-mapped-pg`), default 5,000. */
   pgSeeds?: number;
@@ -141,6 +145,33 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
     })),
   ];
   const sdkEngines: Level2SdkEngine[] = selectLevel2Targets(options.sdk);
+  const gates = new Map<"pg" | "sqlite", Gates>();
+  const aotNames =
+    options.sdk === "ts" ? [] : AOT_ENGINES.flatMap((name) => [name + "-pgx", name + "-stdsql"]);
+  if (options.baseline || options.manifest)
+    for (const dialect of ["pg", "sqlite"] as const) {
+      const names = sdkEngines.filter((engine) => DIALECT_BY_ENGINE[engine] === dialect);
+      const suite = "level2-" + dialect;
+      const gate = new Gates(
+        suite,
+        dialect,
+        [...names, ...(dialect === "pg" ? aotNames : [])],
+        options,
+      );
+      gates.set(dialect, gate);
+      const existing = tasks.filter((t) => t.dialect === dialect).map((t) => t.seed);
+      for (const seed of replaySeeds(gate.entries, suite, names, existing, false).slice(
+        existing.length,
+      ))
+        tasks.push({ seed, dialect });
+    }
+  const aotIds = replaySeeds(
+    gates.get("pg")?.entries ?? [],
+    "level2-pg",
+    aotNames,
+    Array.from({ length: aotSeeds }, (_, i) => prefix + "-aot-" + i),
+    true,
+  );
   const recorded = new Set<string>();
   const pendingReproducers = new Map<string, Promise<void>>();
   let fatal = false;
@@ -168,7 +199,17 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
     response: TargetWorkerResponse,
     lean: LeanSpecWorker,
     evaluate: (bundle: SemanticBundle) => Promise<TargetWorkerResponse>,
+    target: string = engine,
   ) {
+    const gate = gates.get(DIALECT_BY_ENGINE[engine]);
+    if (gate) {
+      const status = gate.evaluate(target, bundle, response, expected);
+      if (status === "partial" || status === "passed")
+        recordPassingResult(scores[engine], engine, bundle, response);
+      else if (status === "baselined") scores[engine].skipped++;
+      else scores[engine][status]++;
+      return;
+    }
     if (!response.ok) {
       const { code, message } = response.error;
       const capabilitySkip =
@@ -322,12 +363,10 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
   );
 
   // Batched Go AOT Level 2 seeds across specialized/shared and both pgx and stdsql drivers.
-  if (!fatal && aotSeeds > 0) {
+  if (!fatal && aotIds.length > 0) {
     const lean = new LeanSpecWorker(resolveLeanSpecBinary());
     try {
-      const aotBundles = Array.from({ length: aotSeeds }, (_, i) =>
-        campaignLevel2Bundle(`${prefix}-aot-${i}`, "pg"),
-      );
+      const aotBundles = aotIds.map((seed) => campaignLevel2Bundle(seed, "pg"));
       const expected = [] as RequestResult[][];
       for (const bundle of aotBundles) {
         expected.push(await timed("lean", () => lean.evaluate(bundle)));
@@ -351,6 +390,7 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
                 const single = await evaluateAotBatch([bundle], driver);
                 return single.find((r) => r.mode === result.mode)!.responses[0]!;
               },
+              engine + "-" + driver,
             );
             if (fatal) {
               driverFatal = true;
@@ -366,13 +406,15 @@ export async function runLevel2Campaign(options: Level2Options): Promise<Level2C
     }
   }
 
+  const issues = [...gates.values()].flatMap((g) => g.finish().issues);
   return {
-    pgRequested: pgSeeds,
-    sqliteRequested: sqliteSeeds,
-    aotRequested: aotSeeds,
+    pgRequested: tasks.filter((t) => t.dialect === "pg").length,
+    sqliteRequested: tasks.filter((t) => t.dialect === "sqlite").length,
+    aotRequested: aotIds.length,
     completed,
     scores,
     elapsedMs: performance.now() - started,
-    fatal,
+    fatal: fatal || issues.length > 0,
+    ...(issues.length ? { issues } : {}),
   };
 }

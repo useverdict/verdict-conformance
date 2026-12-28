@@ -111,7 +111,7 @@ export async function shrinkBundle(
           });
           current = replaceOperation(current, r, o, { ...op, candidates: shrunkCandidates });
         } else if (
-          (op.kind === "sql.exists" || op.kind === "sql.enumerate") &&
+          ((op.kind === "sql.exists" && !op.pairs) || op.kind === "sql.enumerate") &&
           op.candidateDomain.length > 1
         ) {
           const shrunkDomain = await ddmin(op.candidateDomain, 1, async (candidateDomain) => {
@@ -391,7 +391,7 @@ function collectReferencedPredicates(bundle: SemanticBundle): Set<string> {
   for (const req of bundle.requests) {
     for (const fact of req.contextFacts) referenced.add(fact.predicate);
     for (const op of req.operations) {
-      if (op.kind === "query") referenced.add(op.predicate);
+      if (op.kind === "query" || op.kind === "prove") referenced.add(op.predicate);
     }
   }
   return referenced;
@@ -447,7 +447,7 @@ function pruneUnusedDeclarations(bundle: SemanticBundle): SemanticBundle {
   for (const req of bundle.requests) {
     for (const fact of req.contextFacts) usedPreds.add(fact.predicate);
     for (const op of req.operations) {
-      if (op.kind === "query") usedPreds.add(op.predicate);
+      if (op.kind === "query" || op.kind === "prove") usedPreds.add(op.predicate);
     }
   }
 
