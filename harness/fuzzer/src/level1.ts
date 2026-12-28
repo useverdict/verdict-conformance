@@ -1,3 +1,4 @@
+import type { GateOptions } from "@useverdict/conformance";
 import {
   Gates,
   replaySeeds,
@@ -41,9 +42,7 @@ type Score = {
   baselined: number;
 };
 
-export type Level1Options = {
-  baseline?: string;
-  manifest?: string;
+export type Level1Options = GateOptions & {
   sdk?: SdkFilter;
   seeds: number;
   aotSeeds?: number;
@@ -89,21 +88,25 @@ export async function runLevel1Campaign(options: Level1Options) {
   const aotNames = options.sdk === "ts" ? [] : ["go-aot-specialized", "go-aot-shared"];
   const gates =
     options.baseline || options.manifest
-      ? new Gates("level1", "pg", [...selectedTargets, ...aotNames], options)
+      ? new Gates(
+          "level1",
+          "pg",
+          [...selectedTargets, ...aotNames],
+          options,
+          !options.sdk || options.sdk === "all",
+        )
       : undefined;
-  const bundles = replaySeeds(
-    gates?.entries ?? [],
-    "level1",
-    selectedTargets,
-    Array.from({ length: options.seeds }, (_, i) => prefix + "-" + i),
-    false,
+  const ordinary = Array.from({ length: options.seeds }, (_, i) => prefix + "-" + i);
+  const aot = Array.from({ length: aotCount }, (_, i) => prefix + "-aot-" + i);
+  const bundles = (
+    options.replayBaseline && gates
+      ? replaySeeds(gates.entries, "level1", selectedTargets, ordinary, false)
+      : ordinary
   ).map((seed) => campaignBundle(seed));
-  const aotBundles = replaySeeds(
-    gates?.entries ?? [],
-    "level1",
-    aotNames,
-    Array.from({ length: aotCount }, (_, i) => prefix + "-aot-" + i),
-    true,
+  const aotBundles = (
+    options.replayBaseline && gates
+      ? replaySeeds(gates.entries, "level1", aotNames, aot, true)
+      : aot
   ).map((seed) => campaignBundle(seed));
 
   async function timed<T>(engine: Engine, action: () => T | Promise<T>): Promise<T> {

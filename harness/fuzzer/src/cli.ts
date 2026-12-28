@@ -8,6 +8,7 @@ import { runTriadCampaign } from "./coordinator.js";
 
 type CliConfig = {
   baseline?: string;
+  replayBaseline?: boolean;
   manifest?: string;
   sdk: SdkFilter;
   seeds: number;
@@ -29,6 +30,7 @@ type CliConfig = {
 
 function parseArgs(argv: string[]): CliConfig {
   let baseline: string | undefined;
+  let replayBaseline = false;
   let manifest: string | undefined;
   let sdk: SdkFilter = "all";
   let seeds = 200;
@@ -50,6 +52,7 @@ function parseArgs(argv: string[]): CliConfig {
     const arg = argv[i]!;
     if (arg === "--manifest" && argv[i + 1]) manifest = argv[++i];
     else if (arg === "--baseline" && argv[i + 1]) baseline = argv[++i];
+    else if (arg === "--replay-baseline") replayBaseline = true;
     else if (arg === "--sdk") {
       const next = argv[++i];
       if (next !== "all" && next !== "go" && next !== "ts")
@@ -89,7 +92,7 @@ function parseArgs(argv: string[]): CliConfig {
       json = true;
     } else if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: verdict-conformance-fuzzer [--sdk all|go|ts] [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--level2 [--pg-seeds N] [--sqlite-seeds N] [--aot-seeds N]] [--negative [--seeds N] [--timeout-ms N]] [--strict]",
+        "Usage: verdict-conformance-fuzzer [--sdk all|go|ts] [--seeds N] [--level both|deductive|physical-sql] [--workers N] [--batch-size N] [--seed-prefix STR] [--json] [--multi-engine] [--level2 [--pg-seeds N] [--sqlite-seeds N] [--aot-seeds N]] [--negative [--seeds N] [--timeout-ms N]] [--baseline PATH [--replay-baseline]] [--manifest PATH] [--strict]",
       );
       process.exit(0);
     } else {
@@ -97,6 +100,7 @@ function parseArgs(argv: string[]): CliConfig {
     }
   }
 
+  if (replayBaseline && !baseline) throw new Error("--replay-baseline requires --baseline");
   if (!Number.isInteger(seeds) || seeds < 1) {
     throw new Error(`--seeds must be a positive integer, got ${seeds}`);
   }
@@ -104,6 +108,7 @@ function parseArgs(argv: string[]): CliConfig {
   return {
     sdk,
     baseline,
+    replayBaseline,
     manifest,
     seeds,
     level,
@@ -183,6 +188,7 @@ async function main(): Promise<void> {
     const summary = await runLevel2Campaign({
       sdk: config.sdk,
       baseline: config.baseline,
+      replayBaseline: config.replayBaseline,
       manifest: config.manifest,
       pgSeeds: config.pgSeeds,
       sqliteSeeds: config.sqliteSeeds,
@@ -208,6 +214,7 @@ async function main(): Promise<void> {
     const summary = await runLevel1Campaign({
       sdk: config.sdk,
       baseline: config.baseline,
+      replayBaseline: config.replayBaseline,
       manifest: config.manifest,
       seeds: config.seeds,
       workers: config.workers,

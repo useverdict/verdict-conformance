@@ -9,7 +9,7 @@ const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|sce
   level1, level2: --worker [name=]cmd (repeatable), --aot-worker [name=]cmd (repeatable)
     --seeds N --aot-seeds N --seed-prefix STR --workers N --batch-size N --strict --out-dir DIR --json
   level1, level2, scenarios: --dialect pg|sqlite
-  level1, level2, scenarios: --baseline PATH --manifest PATH --require-telemetry
+  level1, level2, scenarios: --baseline PATH [--replay-baseline] --manifest PATH --require-telemetry
   negative: --worker [name=]cmd --seeds N --seed-prefix STR --timeout-ms N --strict --out-dir DIR --json
   reproducers: --suite go|ts --worker cmd --negative-worker cmd
 `;
@@ -36,6 +36,7 @@ async function main() {
     args,
     options: {
       baseline: { type: "string" },
+      "replay-baseline": { type: "boolean" },
       manifest: { type: "string" },
       "require-telemetry": { type: "boolean" },
       worker: { type: "string", multiple: true },
@@ -69,6 +70,7 @@ async function main() {
     dialect: values.dialect === "sqlite" ? ("sqlite" as const) : ("pg" as const),
     ...common,
     baseline: values.baseline,
+    replayBaseline: values["replay-baseline"],
     manifest: values.manifest,
     requireTelemetry: values["require-telemetry"],
     aotWorkers: commands(values["aot-worker"], "aot"),
@@ -76,6 +78,8 @@ async function main() {
     concurrency: number(values.workers),
     batchSize: number(values["batch-size"]),
   };
+  if (campaign.replayBaseline && !campaign.baseline)
+    throw new Error("--replay-baseline requires --baseline");
   if (
     !["level1", "level2", "scenarios"].includes(mode) &&
     (campaign.baseline || campaign.manifest || campaign.requireTelemetry)

@@ -56,6 +56,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      BASELINE_REPLAY: ${{ github.ref == 'refs/heads/main' && '--replay-baseline' || '' }}
       VERDICT_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable&options=-c%20jit%3Doff
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -89,15 +90,15 @@ jobs:
       - run: pnpm fuzz:triad --seeds 200
       - run: CGO_ENABLED=0 go test ./...
         working-directory: runners/go
-      - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2 --strict --baseline conformance-baseline.json
-      - run: pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2 --strict --baseline conformance-baseline.json --manifest conformance-manifest.json
+      - run: pnpm fuzz:level1 --seeds 20 --aot-seeds 2 --strict --baseline conformance-baseline.json $BASELINE_REPLAY
+      - run: pnpm fuzz:level2 --pg-seeds 15 --sqlite-seeds 10 --aot-seeds 2 --strict --baseline conformance-baseline.json $BASELINE_REPLAY --manifest conformance-manifest.json
       - run: >-
           node packages/conformance/dist/cli.js scenarios --dialect pg
           --worker "go-pgx=runners/go/bin/verdict-go-worker --stdio --adapter pgx"
           --worker "postgres-mapped=node runners/ts/dist/cli.js --stdio --backend postgres-mapped"
-          --baseline conformance-baseline.json --manifest conformance-manifest.json
+          --baseline conformance-baseline.json $BASELINE_REPLAY --manifest conformance-manifest.json
       - run: >-
           node packages/conformance/dist/cli.js scenarios --dialect sqlite
           --worker "sqlite-mapped=node runners/ts/dist/cli.js --stdio --backend sqlite-mapped"
-          --baseline conformance-baseline.json --manifest conformance-manifest.json
+          --baseline conformance-baseline.json $BASELINE_REPLAY --manifest conformance-manifest.json
       - run: pnpm fuzz:negative --seeds 100 --strict

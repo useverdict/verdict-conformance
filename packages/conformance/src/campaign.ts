@@ -76,6 +76,8 @@ async function runCampaign(
   generate: (seed: string) => SemanticBundle,
   scenarioIds?: string[],
 ) {
+  if (options.replayBaseline && !options.baseline)
+    throw new Error("--replay-baseline requires --baseline");
   const seeds = options.seeds ?? 200;
   const aotSeeds = options.aotSeeds ?? (options.aotWorkers?.length ? Math.min(seeds, 250) : 0);
   const concurrency = options.concurrency ?? Math.min(availableParallelism(), 8);
@@ -107,7 +109,7 @@ async function runCampaign(
       ? ordinary
       : Array.from({ length: aotSeeds }, (_, i) => prefix + "-aot-" + i);
   const ids =
-    gates && level !== "scenarios"
+    options.replayBaseline && gates && level !== "scenarios"
       ? replaySeeds(
           gates.entries,
           suite,
@@ -117,7 +119,7 @@ async function runCampaign(
         )
       : ordinary;
   const aotIds =
-    gates && level !== "scenarios"
+    options.replayBaseline && gates && level !== "scenarios"
       ? replaySeeds(gates.entries, suite, names.slice(options.workers.length), aot, true)
       : aot;
   const started = performance.now();

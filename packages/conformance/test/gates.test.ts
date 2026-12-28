@@ -10,7 +10,6 @@ import {
   parseScenarioPolicy,
   validateTelemetry,
   Gates,
-  replaySeeds,
   diffShapeVectors,
 } from "../src/index.js";
 import type { TargetRequestResult } from "../src/index.js";
@@ -184,7 +183,7 @@ test("index scans must constrain the mapped lookup column", () => {
   expect(analyzeExplain([{ Plan: { "Node Type": "Result" } }], "pg", lookups).valid).toBe(true);
   expect(analyzeExplain(["invalid"], "sqlite", new Map()).valid).toBe(false);
 });
-test("baseline replays out-of-range seeds and rejects stale or different failures", () => {
+test("baseline accepts matching failures and rejects stale or different failures", () => {
   const { bundle } = scenario();
   const gates = new Gates("scenarios-pg", "pg", ["sdk"], {});
   const entry = {
@@ -210,16 +209,51 @@ test("baseline replays out-of-range seeds and rejects stale or different failure
     error: { code: "CRASH", message: "failed" },
   });
   expect(crash.finish().fatal).toBe(true);
-  expect(
-    replaySeeds(
-      [{ ...entry, seed_or_scenario: "level2-pg-249" }],
-      entry.suite,
-      ["sdk"],
-      ["level2-pg-0"],
-      false,
-    ),
-  ).toEqual(["level2-pg-0", "level2-pg-249"]);
 });
+
+test("completion checks only evaluated target and seed pairs unless replaying", () => {
+  const { bundle } = scenario();
+  const entry = {
+    target: "sdk",
+    suite: "scenarios-pg",
+    seed_or_scenario: bundle.seed,
+    check_id: "error/EVALUATION_ERROR",
+  };
+  const run = (replayBaseline: boolean) => {
+    const gates = new Gates("scenarios-pg", "pg", ["sdk", "other"], { replayBaseline });
+    gates.entries.push(
+      entry,
+      { ...entry, check_id: "request/authorize/parse" },
+      { ...entry, check_id: "skip-budget" },
+      { ...entry, target: "other" },
+      { ...entry, seed_or_scenario: "outside" },
+    );
+    gates.evaluate("sdk", bundle, { ok: true, id: bundle.seed, requests: evaluateBundle(bundle) });
+    return gates.finish().issues;
+  };
+  expect(run(false)).toEqual([
+    expect.stringContaining("skip-budget stale baseline"),
+    expect.stringContaining("error/EVALUATION_ERROR"),
+    expect.stringContaining("request/authorize/parse"),
+  ]);
+  expect(run(true)).toEqual([
+    ...run(false),
+    expect.stringContaining("other"),
+    expect.stringContaining("outside"),
+  ]);
+});
+
+test("a new worker error fails on an evaluated seed", () => {
+  const { bundle } = scenario();
+  const gates = new Gates("scenarios-pg", "pg", ["sdk"], {});
+  gates.evaluate("sdk", bundle, {
+    ok: false,
+    id: bundle.seed,
+    error: { code: "CRASH", message: "failed" },
+  });
+  expect(gates.finish().issues).toEqual([expect.stringContaining("error/CRASH")]);
+});
+
 test("required telemetry distinguishes a static decision from malformed statements", () => {
   const { bundle } = scenario();
   const requests: TargetRequestResult[] = evaluateBundle(bundle);
@@ -257,6 +291,33 @@ test("both scenario dialects exercise literal filtering and recursive reachabili
       }
       expect(evaluateBundle(bundle)).toHaveLength(bundle.requests.length);
     }
+  }
+});
+
+test("a complete manifest rejects unknown baseline targets while partial runs stay scoped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "targets-"));
+  const baseline = join(dir, "baseline.json");
+  const manifest = join(dir, "manifest.json");
+  try {
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        targets: ["one", "two"].map((target) => ({ target, dialect: "pg", skipped: 0 })),
+      }),
+    );
+    writeFileSync(
+      baseline,
+      JSON.stringify([
+        { target: "typo", suite: "level2-pg", seed_or_scenario: "level2-0", check_id: "semantic" },
+      ]),
+    );
+    const options = { baseline, manifest };
+    expect(new Gates("level2-pg", "pg", ["one"], options).entries).toEqual([]);
+    expect(() => new Gates("level2-pg", "pg", ["one", "two"], options)).toThrow(
+      "Unknown baseline target typo",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

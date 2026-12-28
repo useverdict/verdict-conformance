@@ -25,7 +25,12 @@ export type TargetManifest = {
   skipMessages?: string[];
   skipReasons?: string[];
 };
-export type GateOptions = { baseline?: string; manifest?: string; requireTelemetry?: boolean };
+export type GateOptions = {
+  baseline?: string;
+  replayBaseline?: boolean;
+  manifest?: string;
+  requireTelemetry?: boolean;
+};
 
 export function readBaseline(path?: string): BaselineEntry[] {
   const entries: BaselineEntry[] = path ? JSON.parse(readFileSync(path, "utf8")) : [];
@@ -84,10 +89,10 @@ export class Gates {
     readonly dialect: Dialect,
     readonly names: string[],
     private readonly options: GateOptions,
+    allTargets = false,
   ) {
-    this.entries = readBaseline(options.baseline).filter(
-      (e) => e.suite === suite && names.includes(e.target),
-    );
+    const entries = readBaseline(options.baseline).filter((e) => e.suite === suite);
+    this.entries = entries.filter((e) => names.includes(e.target));
     const targets: TargetManifest[] = options.manifest
       ? JSON.parse(readFileSync(options.manifest, "utf8")).targets
       : [];
@@ -117,6 +122,15 @@ export class Gates {
       if (m.dialect !== dialect) continue;
       if (this.manifests.has(m.target)) throw new Error("Duplicate target manifest");
       this.manifests.set(m.target, m);
+    }
+    // A caller or a complete manifest can establish the target inventory.
+    if (
+      allTargets ||
+      (options.manifest && [...this.manifests.keys()].every((name) => names.includes(name)))
+    ) {
+      for (const entry of entries)
+        if (!names.includes(entry.target))
+          throw new Error("Unknown baseline target " + entry.target);
     }
     for (const name of names) {
       if (options.manifest && !this.manifests.has(name))
@@ -279,7 +293,11 @@ export class Gates {
       }
     }
     for (const e of this.entries)
-      if (!this.observed.has(e)) this.issues.push("Unevaluated baseline " + JSON.stringify(e));
+      if (
+        (this.options.replayBaseline || this.evaluated.get(e.target)?.has(e.seed_or_scenario)) &&
+        !this.observed.has(e)
+      )
+        this.issues.push("Unevaluated baseline " + JSON.stringify(e));
     return {
       issues: this.issues,
       skipped: this.skipped,
