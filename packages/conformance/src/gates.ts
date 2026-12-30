@@ -30,6 +30,7 @@ export type GateOptions = {
   maxUnionBranches?: number;
   maxRepeatedTableRefs?: number;
   maxSqlBytes?: number;
+  maxSubqueryDepth?: number;
   baseline?: string;
   replayBaseline?: boolean;
   manifest?: string;
@@ -100,6 +101,7 @@ export class Gates {
       options.maxUnionBranches,
       options.maxRepeatedTableRefs,
       options.maxSqlBytes,
+      options.maxSubqueryDepth,
     ])
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0))
         throw new Error("Invalid quality limit");
@@ -264,6 +266,13 @@ export class Gates {
               ["non-recursive-laterals", vector.nonRecursiveLaterals, 0],
               ["redundant-predicates", vector.redundantPredicates, 0],
               ["exists-alias", vector.unprunedExistsAliases, 0],
+              ["boolean-wrappers", vector.unprunedBooleanWrappers, 0],
+              [
+                "escape-strings",
+                vector.unnecessaryEscapeStrings,
+                this.dialect === "pg" ? 0 : undefined,
+              ],
+              ["max-subquery-depth", vector.maxSubqueryDepth, this.options.maxSubqueryDepth],
               ["max-union-branches", vector.unionBranchCount, this.options.maxUnionBranches],
               ["repeated-table-refs", vector.repeatedTableRefs, this.options.maxRepeatedTableRefs],
               ["sql-bytes", vector.sqlBytes, this.options.maxSqlBytes],

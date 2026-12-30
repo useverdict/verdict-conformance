@@ -6,12 +6,20 @@ import { expect, test } from "vitest";
 
 const cli = resolve(import.meta.dirname, "../dist/cli.js");
 
-test("portable CLI advertises all six campaigns", () => {
+test("portable CLI advertises all seven campaigns", () => {
   const help = execFileSync(process.execPath, [cli, "--help"], {
     encoding: "utf8",
     env: { ...process.env, PATH: "" },
   });
-  for (const command of ["level1", "level2", "negative", "reproducers", "scenarios", "fanout"])
+  for (const command of [
+    "level1",
+    "level2",
+    "negative",
+    "reproducers",
+    "scenarios",
+    "fanout",
+    "prove-fanout",
+  ])
     expect(help).toContain(command);
 });
 
@@ -217,4 +225,49 @@ test("Level 1 selects the SQLite analyzer and rejects invalid dialects", () => {
   expect(Object.keys(sqlite.vectors["worker-1"]).length).toBeGreaterThan(0);
   expect(run("").stderr).toContain("Invalid dialect");
   expect(run("invalid").stderr).toContain("Invalid dialect");
+});
+
+test("proof and SQL limits reject invalid combinations", () => {
+  for (const [args, error] of [
+    [["level1", "--max-subquery-depth", "1"], "quality-gates"],
+    [["level1", "--level", "1"], "prove-fanout"],
+    [["prove-fanout", "--level", "3"], "level"],
+    [["prove-fanout", "--dialect", "mysql"], "dialect"],
+    [["prove-fanout", "--rows", "8"], "fanout"],
+    [["prove-fanout", "--max-actual-rows", "1.5"], "max-actual-rows"],
+    [["prove-fanout", "--worker", "true", "--level", "0"], "level"],
+  ] as const) {
+    const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(error);
+  }
+});
+
+test("prove-fanout forwards SQLite and deductive options without requiring plans", () => {
+  const script = `require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,bundle}=JSON.parse(line);
+ if(bundle.level!=="deductive"||!bundle.renderedPolicyVd.includes("sqlite")) process.exit(2);
+ const operations=bundle.requests[0].operations.map(op=>({id:op.id,result:{kind:"boolean",value:true}}));
+ console.log(JSON.stringify({id,ok:true,requests:[{id:"request",operations}]}));
+ })`;
+  const run = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "prove-fanout",
+      "--worker",
+      process.execPath + " -e '" + script + "'",
+      "--level",
+      "1",
+      "--dialect",
+      "sqlite",
+      "--json",
+    ],
+    { encoding: "utf8" },
+  );
+  expect(run.status).toBe(1);
+  const report = JSON.parse(run.stdout);
+  expect(report.actualRows).toEqual({});
+  expect(report.issues).toHaveLength(8);
+  expect(report.issues.every((issue: string) => issue.endsWith("expected proof"))).toBe(true);
 });

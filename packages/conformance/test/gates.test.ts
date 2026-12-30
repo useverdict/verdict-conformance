@@ -636,3 +636,63 @@ test("quality analysis scopes CTEs and exempts recursive steps and semi-joins", 
     redundantPredicates: 0,
   });
 });
+
+test("only outer boolean queries count DISTINCT wrappers", () => {
+  const { bundle, request, check } = scenario();
+  const sql = "WITH q AS (SELECT DISTINCT 1 FROM (SELECT 1) a) SELECT DISTINCT 1 FROM (SELECT 1) b";
+  expect(check(sql).vector.unprunedBooleanWrappers).toBe(1);
+  expect(check("SELECT DISTINCT 1 FROM (SELECT 1) a LIMIT 1").vector.unprunedBooleanWrappers).toBe(
+    0,
+  );
+  expect(
+    check("SELECT EXISTS (SELECT DISTINCT 1 FROM (SELECT 1) a)").vector.unprunedBooleanWrappers,
+  ).toBe(0);
+  const query = request.operations.find((op) => op.kind === "query")!;
+  const count = (op: typeof query) =>
+    analyzeSql(bundle, request, op, { sql: [sql], paramCount: 0 }, "sqlite").vector
+      .unprunedBooleanWrappers;
+  expect(count(query)).toBe(0);
+  expect(
+    count({ ...query, args: query.args.map(() => ({ bound: { kind: "string", value: "a" } })) }),
+  ).toBe(1);
+});
+
+test("only PostgreSQL escape literals without backslashes count", () => {
+  const { bundle, request } = scenario();
+  const sql = String.raw`SELECT E'abc', e'it''s', E'a\\b', $$E'x'$$, 'E''x''' -- E'ignore'`;
+  const count = (dialect: "pg" | "sqlite", text: string) =>
+    analyzeSql(bundle, request, request.operations[0], { sql: [text], paramCount: 0 }, dialect)
+      .vector.unnecessaryEscapeStrings;
+  expect(count("pg", sql)).toBe(2);
+  expect(count("sqlite", "SELECT E'abc'")).toBe(0);
+});
+
+test("quality checks honor baseline entries and detect stale depth exceptions", () => {
+  const { bundle } = scenario();
+  const run = (sql: string, baseline: boolean, qualityGates = true) => {
+    const gates = new Gates("test", "pg", ["sdk"], { qualityGates, maxSubqueryDepth: 1 });
+    if (baseline)
+      for (const key of ["boolean-wrappers", "escape-strings", "max-subquery-depth"])
+        gates.entries.push({
+          suite: "test",
+          target: "sdk",
+          seed_or_scenario: bundle.seed,
+          check_id: "request/authorize/" + key,
+        });
+    const requests = evaluateBundle(bundle);
+    Object.assign(requests[0].operations[0], { telemetry: { sql: [sql], paramCount: 0 } });
+    gates.evaluate("sdk", bundle, { ok: true, id: bundle.seed, requests });
+    return gates.finish();
+  };
+  const sql = "SELECT DISTINCT 1 FROM (SELECT E'x' FROM (SELECT 1) a) b";
+  expect(run(sql, false, false).fatal).toBe(false);
+  expect(run(sql, false).issues).toEqual(
+    ["boolean-wrappers", "escape-strings", "max-subquery-depth"].map((k) =>
+      expect.stringContaining(k),
+    ),
+  );
+  expect(run(sql, true).fatal).toBe(false);
+  expect(run("SELECT DISTINCT 1 FROM (SELECT E'x') b", true).issues[0]).toMatch(
+    /stale.*max-subquery-depth|max-subquery-depth.*stale/,
+  );
+});

@@ -24,7 +24,7 @@ const item = (id: string) => identity("Item", id);
 const doc = (id: string) => identity("Document", id);
 const team = (id: string) => identity("Team", id);
 
-function table(tableName: string, names: string[], data: GroundValue[][]): Table {
+export function table(tableName: string, names: string[], data: GroundValue[][]): Table {
   return {
     tableName,
     columns: names.map((name) => ({ name, sqlType: "text", nullable: false })),
@@ -45,7 +45,25 @@ function workload(
   results: RequestResult["operations"][number]["result"][],
 ) {
   const request = { id: "request", contextFacts: [], runtimeBindings: {}, operations };
-  const declarations = physicalTables.map((t) => {
+  const bundle = parseScenarioPolicy(
+    ['@database("postgres")', ...tableDeclarations(physicalTables), rules].join("\n"),
+    {
+      seed,
+      physicalTables,
+      requests: [request],
+    },
+  );
+  const expected: RequestResult[] = [
+    {
+      id: request.id,
+      operations: operations.map(({ id }, i) => ({ id, result: results[i] })),
+    },
+  ];
+  return { bundle, expected };
+}
+
+export function tableDeclarations(physicalTables: Table[]) {
+  return physicalTables.map((t) => {
     const columns = t.columns.map((c) => c.name + ':"text"');
     const types = t.columns.map((c) => {
       const value = t.rows[0][c.name];
@@ -54,18 +72,6 @@ function workload(
     });
     return `@table("${t.tableName}", ${columns.join(", ")}) declare ${t.tableName}(${types.join(",")});`;
   });
-  const bundle = parseScenarioPolicy(['@database("postgres")', ...declarations, rules].join("\n"), {
-    seed,
-    physicalTables,
-    requests: [request],
-  });
-  const expected: RequestResult[] = [
-    {
-      id: request.id,
-      operations: operations.map(({ id }, i) => ({ id, result: results[i] })),
-    },
-  ];
-  return { bundle, expected };
 }
 
 function checks(actor: GroundValue, resources: GroundValue[]): BundleOperation[] {

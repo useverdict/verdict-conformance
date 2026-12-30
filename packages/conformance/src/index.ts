@@ -12,4 +12,5 @@ export * from "./shape.js";
 export * from "./explain.js";
 export * from "./scenarios.js";
 export * from "./gates.js";
-export * from "./fanout.js";
+export { generateFanoutBundles, generateFanoutWorkloads, runFanout } from "./fanout.js";
+export * from "./prove-fanout.js";
