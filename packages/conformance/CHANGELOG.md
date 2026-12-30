@@ -1,5 +1,11 @@
 # @useverdict/conformance
 
+## 0.4.0
+
+### Minor Changes
+
+- c59ef3f: Add `prove-fanout` to check proof witnesses on PostgreSQL and SQLite and enforce a PostgreSQL row budget. Extend optional SQL quality checks to catch boolean wrappers and unnecessary escape strings and limit subquery depth.
+
 ## 0.3.0
 
 ### Minor Changes
