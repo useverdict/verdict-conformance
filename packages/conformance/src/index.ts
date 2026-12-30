@@ -12,3 +12,4 @@ export * from "./shape.js";
 export * from "./explain.js";
 export * from "./scenarios.js";
 export * from "./gates.js";
+export * from "./fanout.js";

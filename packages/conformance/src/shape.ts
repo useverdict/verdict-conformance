@@ -9,6 +9,13 @@ import { dependencies, cycles } from "./dependencies.js";
 import { analyzeExplain } from "./explain.js";
 
 export type ShapeVector = {
+  sqlBytes: number;
+  repeatedTableRefs: number;
+  leafFences: number;
+  wrapperSelects: number;
+  nonRecursiveLaterals: number;
+  redundantPredicates: number;
+  unprunedExistsAliases: number;
   recursiveCteCount: number;
   nonRecursiveCteCount: number;
   joinCount: number;
@@ -33,6 +40,13 @@ export function analyzeSql(
   dialect: Dialect,
 ) {
   const vector: ShapeVector = {
+    sqlBytes: 0,
+    repeatedTableRefs: 0,
+    leafFences: 0,
+    wrapperSelects: 0,
+    nonRecursiveLaterals: 0,
+    redundantPredicates: 0,
+    unprunedExistsAliases: 0,
     recursiveCteCount: 0,
     nonRecursiveCteCount: 0,
     joinCount: 0,
@@ -54,8 +68,10 @@ export function analyzeSql(
   let staged = 0;
   let allEmpty = true;
   for (const sql of t.sql) {
+    vector.sqlBytes += Buffer.byteLength(sql);
     const tree = parseSql(sql, dialect);
     for (const statement of tree.children) {
+      measureQuality(statement, sql, dialect, vector);
       statements++;
       allEmpty &&= staticEmpty(statement);
       let params = 0;
@@ -398,5 +414,168 @@ function identity(stmt: Node) {
   return (
     inner.name === "SELECT" &&
     !inner.children.some((c) => ["GROUP", "LIMIT", "OFFSET", "FETCH"].includes(c.name ?? ""))
+  );
+}
+
+function measureQuality(statement: Node, sql: string, dialect: Dialect, vector: ShapeVector) {
+  const refs = new Map<string, number>();
+  const key = (name: string) => (dialect === "sqlite" ? name.toLowerCase() : name);
+  const text = (node: Node) => sql.slice(node.start, node.end);
+  function visit(
+    node: Node,
+    names: Set<string>,
+    recursive = false,
+    step = false,
+    semi = false,
+    existsProjection = false,
+  ) {
+    const withClause = node.children[0]?.kind === "with" ? node.children[0] : undefined;
+    if (withClause) {
+      names = new Set(names);
+      for (const cte of withClause.children) names.add(key(cte.name!));
+      recursive ||= withClause.name === "RECURSIVE";
+    }
+    if (node.kind === "source") {
+      const source = node.children[0];
+      if (node.name && (source.qualifier || !names.has(key(node.name)))) {
+        const table = key(
+          text(source)
+            .replaceAll(/\s*\.\s*/g, ".")
+            .replaceAll('"', ""),
+        );
+        const count = (refs.get(table) ?? 0) + 1;
+        refs.set(table, count);
+        vector.repeatedTableRefs = Math.max(vector.repeatedTableRefs, count);
+      }
+      if (!recursive && source?.kind === "subquery" && /^LATERAL\b/i.test(text(node)))
+        vector.nonRecursiveLaterals++;
+    }
+    if (node.kind === "select" && node.name !== "query") {
+      const select = node.children.find((c) => c.name === "SELECT");
+      const from = node.children.find((c) => c.name === "FROM");
+      const where = node.children.find((c) => c.name === "WHERE");
+      const projection = select?.children[0];
+      if (
+        node.name === "SELECT" &&
+        select?.children.length === 1 &&
+        projection?.children.length === 1 &&
+        projection.children[0].name === "*" &&
+        from?.children.length === 1 &&
+        from.children[0].children[0]?.kind === "subquery"
+      )
+        vector.wrapperSelects++;
+      if (
+        !step &&
+        !semi &&
+        node.children.some((c) =>
+          dialect === "pg"
+            ? c.name === "OFFSET" && c.children[0]?.name === "0"
+            : c.name === "LIMIT" && c.children[0]?.name === "-" && c.children[1]?.name === "1",
+        )
+      )
+        vector.leafFences++;
+      if (where) vector.redundantPredicates += redundancies(where, from);
+      if (existsProjection && select) {
+        const used = new Set<string>();
+        for (const clause of node.children)
+          if (clause.name !== "SELECT")
+            walk(clause, (c) => {
+              if (c.kind === "column" && !c.qualifier) used.add(key(c.name!));
+            });
+        for (const item of select.children)
+          if (item.alias && !used.has(key(item.alias))) vector.unprunedExistsAliases++;
+      }
+    }
+    if (node.kind === "cte" && recursive) {
+      const query = node.children[0].children[0];
+      for (const branch of query.children) {
+        let self = false;
+        walk(branch, (c) => {
+          if (c.kind === "source" && c.name && key(c.name) === key(node.name!)) self = true;
+        });
+        visit(branch, names, recursive, step || self);
+      }
+      return;
+    }
+    for (const [i, child] of node.children.entries()) {
+      const previous = node.children[i - 1]?.name;
+      const exists = child.kind === "subquery" && previous === "EXISTS";
+      const wrapper = child.kind === "subquery" && (exists || previous === "IN");
+      const nested = node.kind === "subquery" || node.name === "query";
+      visit(
+        child,
+        names,
+        recursive,
+        step,
+        wrapper || (semi && nested),
+        exists || (existsProjection && nested),
+      );
+    }
+  }
+  visit(statement, new Set());
+}
+
+function conjuncts(nodes: Node[]): Node[][] {
+  if (nodes.some((n) => n.name === "OR")) return [];
+  const parts: Node[][] = [];
+  let start = 0;
+  for (let i = 0; i <= nodes.length; i++) {
+    if (i < nodes.length && nodes[i].name !== "AND") continue;
+    const part = nodes.slice(start, i);
+    if (part.length === 1 && part[0].kind === "group") parts.push(...conjuncts(part[0].children));
+    else parts.push(part);
+    start = i + 1;
+  }
+  return parts;
+}
+
+function redundancies(where: Node, from?: Node) {
+  const strict = new Set<string>();
+  const checks: string[] = [];
+  const equalities = new Set<string>();
+  let duplicates = 0;
+  const column = (node: Node) => JSON.stringify([node.qualifier, node.name]);
+  for (const part of conjuncts(where.children)) {
+    const [first, op, right, last] = part;
+    if (first?.kind !== "column") continue;
+    if (part.length === 4 && op.name === "IS" && right.name === "NOT" && last.name === "NULL")
+      checks.push(column(first));
+    if (part.length !== 3 || !["=", "!=", "<>", "<", "<=", ">", ">=", "IN"].includes(op.name!))
+      continue;
+    strict.add(column(first));
+    if (right.kind === "column") strict.add(column(right));
+    if (op.name !== "=" || right.kind !== "parameter" || right.name === "?") continue;
+    const equality = JSON.stringify([column(first), right.name]);
+    if (equalities.has(equality) || innerEquality(from, first, right.name!)) duplicates++;
+    equalities.add(equality);
+  }
+  return duplicates + checks.filter((c) => strict.has(c)).length;
+}
+
+function innerEquality(from: Node | undefined, outer: Node, parameter: string) {
+  const sources = from?.children.filter((c) => c.kind === "source") ?? [];
+  const source = sources.find((c) =>
+    outer.qualifier ? c.alias === outer.qualifier : sources.length === 1,
+  );
+  const query = source?.children[0]?.children[0];
+  if (query?.name !== "query" || query.children.length !== 1) return false;
+  const select = query.children[0];
+  const projections = select.children.find((c) => c.name === "SELECT")?.children;
+  const where = select.children.find((c) => c.name === "WHERE");
+  if (!where || !projections) return false;
+  const projected = projections.find(
+    (p) =>
+      p.children.length === 1 &&
+      p.children[0].kind === "column" &&
+      (p.alias ?? p.children[0].name) === outer.name,
+  )?.children[0];
+  const wildcard = projections.some((p) => p.children[0].name === "*");
+  return conjuncts(where.children).some(
+    ([left, op, right]) =>
+      left?.kind === "column" &&
+      left.name === (projected?.name ?? outer.name) &&
+      (projected ? projected.qualifier === left.qualifier : wildcard) &&
+      op?.name === "=" &&
+      right?.name === parameter,
   );
 }

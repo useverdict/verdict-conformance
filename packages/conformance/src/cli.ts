@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { runLevel1Campaign, runLevel2Campaign, runScenarios } from "./campaign.js";
+import { runFanout } from "./fanout.js";
 import { runNegativeCampaign } from "./negative.js";
 import { runReproducers } from "./reproducers.js";
 import type { WorkerCommand } from "./worker.js";
 
-const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|scenarios> [flags]
+const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|scenarios|fanout> [flags]
   level1, level2: --worker [name=]cmd (repeatable), --aot-worker [name=]cmd (repeatable)
     --seeds N --aot-seeds N --seed-prefix STR --workers N --batch-size N --strict --out-dir DIR --json
+  level1, level2: --include-prove
+  level1, level2, scenarios: --quality-gates [--max-union-branches N] [--max-repeated-table-refs N] [--max-sql-bytes N]
+  fanout: --worker [name=]cmd --rows N --max-actual-rows N --json
   level1, level2, scenarios: --dialect pg|sqlite
   level1, level2, scenarios: --baseline PATH [--replay-baseline] --manifest PATH --require-telemetry
   negative: --worker [name=]cmd --seeds N --seed-prefix STR --timeout-ms N --strict --out-dir DIR --json
@@ -35,6 +39,13 @@ async function main() {
   const { values } = parseArgs({
     args,
     options: {
+      "include-prove": { type: "boolean" },
+      "quality-gates": { type: "boolean" },
+      "max-union-branches": { type: "string" },
+      "max-repeated-table-refs": { type: "string" },
+      "max-sql-bytes": { type: "string" },
+      rows: { type: "string" },
+      "max-actual-rows": { type: "string" },
       baseline: { type: "string" },
       "replay-baseline": { type: "boolean" },
       manifest: { type: "string" },
@@ -69,6 +80,11 @@ async function main() {
   const campaign = {
     dialect: values.dialect === "sqlite" ? ("sqlite" as const) : ("pg" as const),
     ...common,
+    includeProve: values["include-prove"],
+    qualityGates: values["quality-gates"],
+    maxUnionBranches: number(values["max-union-branches"]),
+    maxRepeatedTableRefs: number(values["max-repeated-table-refs"]),
+    maxSqlBytes: number(values["max-sql-bytes"]),
     baseline: values.baseline,
     replayBaseline: values["replay-baseline"],
     manifest: values.manifest,
@@ -78,15 +94,34 @@ async function main() {
     concurrency: number(values.workers),
     batchSize: number(values["batch-size"]),
   };
+  if (campaign.includeProve && !["level1", "level2"].includes(mode))
+    throw new Error("--include-prove requires level1 or level2");
+  if (mode !== "fanout" && (values.rows !== undefined || values["max-actual-rows"] !== undefined))
+    throw new Error("Row options require fanout");
+  if (
+    !campaign.qualityGates &&
+    [campaign.maxUnionBranches, campaign.maxRepeatedTableRefs, campaign.maxSqlBytes].some(
+      (n) => n !== undefined,
+    )
+  )
+    throw new Error("SQL limits require --quality-gates");
   if (campaign.replayBaseline && !campaign.baseline)
     throw new Error("--replay-baseline requires --baseline");
   if (
     !["level1", "level2", "scenarios"].includes(mode) &&
-    (campaign.baseline || campaign.manifest || campaign.requireTelemetry)
+    (campaign.qualityGates || campaign.baseline || campaign.manifest || campaign.requireTelemetry)
   )
     throw new Error("Unsupported gate options");
   let summary;
   switch (mode) {
+    case "fanout":
+      if (campaign.dialect !== "pg") throw new Error("fanout requires PostgreSQL");
+      summary = await runFanout({
+        workers,
+        rows: number(values.rows),
+        maxActualRows: number(values["max-actual-rows"]),
+      });
+      break;
     case "level1":
       summary = await runLevel1Campaign(campaign);
       break;

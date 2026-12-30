@@ -26,6 +26,10 @@ export type TargetManifest = {
   skipReasons?: string[];
 };
 export type GateOptions = {
+  qualityGates?: boolean;
+  maxUnionBranches?: number;
+  maxRepeatedTableRefs?: number;
+  maxSqlBytes?: number;
   baseline?: string;
   replayBaseline?: boolean;
   manifest?: string;
@@ -92,6 +96,13 @@ export class Gates {
     allTargets = false,
   ) {
     const entries = readBaseline(options.baseline).filter((e) => e.suite === suite);
+    for (const limit of [
+      options.maxUnionBranches,
+      options.maxRepeatedTableRefs,
+      options.maxSqlBytes,
+    ])
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0))
+        throw new Error("Invalid quality limit");
     this.entries = entries.filter((e) => names.includes(e.target));
     const targets: TargetManifest[] = options.manifest
       ? JSON.parse(readFileSync(options.manifest, "utf8")).targets
@@ -246,6 +257,20 @@ export class Gates {
             this.dialect,
           );
           check(id + "parse", false);
+          if (this.options.qualityGates) {
+            const limits = [
+              ["leaf-fences", vector.leafFences, 0],
+              ["wrapper-selects", vector.wrapperSelects, 0],
+              ["non-recursive-laterals", vector.nonRecursiveLaterals, 0],
+              ["redundant-predicates", vector.redundantPredicates, 0],
+              ["exists-alias", vector.unprunedExistsAliases, 0],
+              ["max-union-branches", vector.unionBranchCount, this.options.maxUnionBranches],
+              ["repeated-table-refs", vector.repeatedTableRefs, this.options.maxRepeatedTableRefs],
+              ["sql-bytes", vector.sqlBytes, this.options.maxSqlBytes],
+            ] as const;
+            for (const [key, value, limit] of limits)
+              if (limit !== undefined) check(id + key, value > limit, value + " > " + limit);
+          }
           for (const key of ["native", "recursion", "identity", "cte", "binds", "explain"]) {
             if (key !== "explain" || output.telemetry.explain !== undefined)
               check(id + key, failures.includes(key));

@@ -93,3 +93,24 @@ export function analyzeExplain(
     valid: valid && scans === indexed,
   };
 }
+
+/** Sum reported row counts once per plan node, including nested plans. */
+export function sumActualRows(explain: unknown): number {
+  function total(node: unknown): number {
+    if (
+      !node ||
+      typeof node !== "object" ||
+      !("Actual Rows" in node) ||
+      typeof node["Actual Rows"] !== "number" ||
+      !Number.isFinite(node["Actual Rows"]) ||
+      node["Actual Rows"] < 0
+    )
+      throw new Error("Missing or invalid Actual Rows");
+    const children = "Plans" in node ? node.Plans : [];
+    if (!Array.isArray(children)) throw new Error("Invalid Plans");
+    return children.reduce((sum, child) => sum + total(child), node["Actual Rows"]);
+  }
+  if (!Array.isArray(explain) || !explain.length)
+    throw new Error("Expected analyzed PostgreSQL plans");
+  return explain.reduce((sum, row) => sum + total(row?.Plan), 0);
+}
