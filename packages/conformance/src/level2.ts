@@ -21,10 +21,12 @@ export function campaignLevel2Bundle(
   seed: string,
   dialect: "pg" | "sqlite",
   extendedOperations = false,
+  includeProve = false,
 ): SemanticBundle {
   const bundle = generateBundle({
     seed,
     extendedOperations,
+    includeProve,
     level: "physical-sql",
     dialect,
     mappedTimestamptzInt: true,
@@ -48,6 +50,14 @@ export function campaignLevel2Bundle(
     }
   }
   return bundle;
+}
+
+export function generateLevel2Bundle(
+  seed: string,
+  dialect: "pg" | "sqlite",
+  options: { includeProve?: boolean } = {},
+) {
+  return campaignLevel2Bundle(seed, dialect, false, options.includeProve);
 }
 
 /**

@@ -16,6 +16,7 @@ import type { Dialect } from "./shape.js";
 
 export type CampaignOptions = GateOptions & {
   dialect?: Dialect;
+  includeProve?: boolean;
   workers: WorkerCommand[];
   aotWorkers?: WorkerCommand[];
   seeds?: number;
@@ -41,7 +42,9 @@ export type Score = {
 
 /** Compare deductive SDK results against the in-process reference evaluator. */
 export function runLevel1Campaign(options: CampaignOptions) {
-  return runCampaign(options, "level1", campaignBundle);
+  return runCampaign(options, "level1", (seed) =>
+    campaignBundle(seed, false, false, options.includeProve),
+  );
 }
 
 /** Compare mapped-table SDK results against the in-process reference evaluator. */
@@ -56,7 +59,7 @@ export function runLevel2Campaign(options: CampaignOptions & { dialect?: "pg" | 
   )
     throw new Error("Incompatible mapped worker and dialect");
   return runCampaign(options, "level2", (seed) =>
-    campaignLevel2Bundle(seed, options.dialect ?? "pg"),
+    campaignLevel2Bundle(seed, options.dialect ?? "pg", false, options.includeProve),
   );
 }
 
@@ -100,7 +103,11 @@ async function runCampaign(
   const dialect = options.dialect ?? "pg";
   const suite = level === "level1" ? level : level + "-" + dialect;
   const gates =
-    level === "scenarios" || options.baseline || options.manifest || options.requireTelemetry
+    level === "scenarios" ||
+    options.qualityGates ||
+    options.baseline ||
+    options.manifest ||
+    options.requireTelemetry
       ? new Gates(suite, dialect, names, options)
       : undefined;
   const ordinary = scenarioIds ?? Array.from({ length: seeds }, (_, i) => prefix + "-" + i);

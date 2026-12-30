@@ -18,10 +18,12 @@ export function campaignBundle(
   seed: string,
   mutual = false,
   extendedOperations = false,
+  includeProve = false,
 ): SemanticBundle {
   const bundle = generateBundle({
     seed,
     extendedOperations,
+    includeProve,
     level: "deductive",
     allowTimestamptz: false,
     allowMutualRecursion: mutual,
@@ -40,6 +42,10 @@ export function campaignBundle(
     }
   }
   return bundle;
+}
+
+export function generateLevel1Bundle(seed: string, options: { includeProve?: boolean } = {}) {
+  return campaignBundle(seed, false, false, options.includeProve);
 }
 
 function unique(values: GroundValue[]): GroundValue[] {

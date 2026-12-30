@@ -1,4 +1,9 @@
-import { compareGroundValues, formatUtcTimestamptz, projectTables } from "@useverdict/oracle";
+import {
+  compareGroundValues,
+  evaluateBundle,
+  formatUtcTimestamptz,
+  projectTables,
+} from "@useverdict/oracle";
 import type {
   BundleOperation,
   BundleRequest,
@@ -27,6 +32,7 @@ export type GeneratorOptions = {
   allowMutualRecursion?: boolean;
   storageProfile?: "uuid" | "bigint" | "text" | "mixed";
   extendedOperations?: boolean;
+  includeProve?: boolean;
   /** Allow `@context` fact declarations (default: true for Level 1, ~50% per-seed draw for Level 2). */
   allowContext?: boolean;
   /** Target minimum rule/row counts for stress or shrinker fixtures. */
@@ -387,6 +393,7 @@ export function generateBundle(options: GeneratorOptions): SemanticBundle {
   };
 
   if (options.extendedOperations) addExtendedOperations(bundle, pool);
+  if (options.includeProve) addProofGoals(bundle, pool);
   bundle.renderedPolicyVd = renderPolicyVd(bundle);
   return bundle;
 }
@@ -1656,5 +1663,73 @@ function addExtendedOperations(bundle: SemanticBundle, pool: DomainPool): void {
         });
       }
     }
+  }
+}
+
+function addProofGoals(bundle: SemanticBundle, pool: DomainPool) {
+  const rng = new Prng("proof:" + bundle.seed);
+  const facts = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
+  const read: GroundValue = { kind: "string", value: "read" };
+  for (const request of bundle.requests) {
+    const available = [...facts, ...request.contextFacts];
+    const grants = available.filter((f) => f.predicate === "direct");
+    const parents = available.filter((f) => f.predicate === "parent");
+    const same = (a: GroundValue, b: GroundValue) => compareGroundValues(a, b) === 0;
+    const inherited = grants.flatMap((grant) =>
+      parents.filter((p) => same(p.terms[1], grant.terms[1])).map((parent) => ({ grant, parent })),
+    );
+    const goals: GroundFact[] = [];
+    const path = inherited.length ? rng.pick(inherited) : undefined;
+    const grant = path?.grant ?? (grants.length ? rng.pick(grants) : undefined);
+    if (grant) goals.push({ predicate: "has_role", terms: [grant.terms[0], read, grant.terms[1]] });
+    if (path) {
+      goals.push({ predicate: "has_ancestor", terms: path.parent.terms });
+      goals.push({
+        predicate: "has_role",
+        terms: [path.grant.terms[0], read, path.parent.terms[0]],
+      });
+    }
+    const edges = available.filter((f) => f.predicate === "edge");
+    const cycles = edges.filter((e) =>
+      edges.some((other) => same(other.terms[0], e.terms[1]) && same(other.terms[1], e.terms[0])),
+    );
+    if (cycles.length && bundle.rules.helpers.some((r) => r.head.predicate === "reach")) {
+      const actor = rng.pick(cycles).terms[0];
+      goals.push({ predicate: "reach", terms: [actor, actor] });
+    }
+    const blocked = available.filter((f) => f.predicate === "blocked");
+    if (blocked.length) {
+      // Prefer a blocked fact whose grant survives when deny rules are removed.
+      const probes: BundleOperation[] = blocked.map((fact, i) => ({
+        id: "probe_" + i,
+        kind: "authorize",
+        actor: fact.terms[0],
+        action: "read",
+        resource: fact.terms[1],
+      }));
+      const input = { ...bundle, requests: [{ ...request, operations: probes }] };
+      const decisions = evaluateBundle(input)[0].operations;
+      const allowed = evaluateBundle({ ...input, rules: { ...bundle.rules, denies: [] } })[0]
+        .operations;
+      const overrides = blocked.filter((_, i) => {
+        const full = decisions[i].result;
+        const grantOnly = allowed[i].result;
+        return (
+          full.kind === "boolean" && !full.value && grantOnly.kind === "boolean" && grantOnly.value
+        );
+      });
+      goals.push(rng.pick(overrides.length ? overrides : blocked));
+    }
+    if (!goals.length && available.length) goals.push(rng.pick(available));
+    goals.push({
+      predicate: "has_role",
+      terms: [
+        pickValue(rng, pool, pool.actorType),
+        { kind: "string", value: "missing" },
+        pickValue(rng, pool, pool.resourceType),
+      ],
+    });
+    for (const [i, goal] of goals.entries())
+      request.operations.push({ ...goal, id: "proof_" + i, kind: "prove" });
   }
 }

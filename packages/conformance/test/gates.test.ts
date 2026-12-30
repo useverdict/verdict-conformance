@@ -119,6 +119,8 @@ test("CST gates distinguish native columns, parameters and identity wrappers", (
   );
   expect(other.failures).toEqual([]);
   expect(diffShapeVectors(result.vector, other.vector).map((d) => d.key)).toEqual([
+    "sqlBytes",
+    "wrapperSelects",
     "boxedTermOps",
     "typedColTextCasts",
   ]);
@@ -567,4 +569,70 @@ test("filter result serialization preserves native checks on predicates", () => 
   expect(check(sql).failures).toEqual([]);
   expect(check(sql + " WHERE i.id::text = 'a'").failures).toContain("native");
   expect(check("SELECT * FROM (" + sql + ") nested").failures).toContain("native");
+});
+
+test.each(["pg", "sqlite"] as const)(
+  "quality gates measure %s SQL without changing default enforcement",
+  (dialect) => {
+    const { bundle, request } = scenario();
+    const bind = dialect === "pg" ? "$1" : "?1";
+    const fence = dialect === "pg" ? "OFFSET 0" : "LIMIT -1";
+    const sql = `SELECT * FROM (SELECT c0 FROM role_rows WHERE c0 IS NOT NULL AND c0=${bind} ${fence}) x WHERE x.c0=${bind} AND EXISTS (SELECT 'é' AS unused FROM role_rows)`;
+    const telemetry = { sql: [sql], paramCount: 1 };
+    const { vector } = analyzeSql(bundle, request, request.operations[0], telemetry, dialect);
+    expect(vector).toMatchObject({
+      sqlBytes: Buffer.byteLength(sql),
+      repeatedTableRefs: 2,
+      leafFences: 1,
+      wrapperSelects: 1,
+      nonRecursiveLaterals: 0,
+      redundantPredicates: 2,
+      unprunedExistsAliases: 1,
+    });
+    const response = { ok: true as const, id: bundle.seed, requests: evaluateBundle(bundle) };
+    Object.assign(response.requests[0].operations[0], { telemetry });
+    const run = (qualityGates: boolean) => {
+      const gates = new Gates("test", dialect, ["sdk"], {
+        qualityGates,
+        maxSqlBytes: 40,
+        maxRepeatedTableRefs: 1,
+        maxUnionBranches: 1,
+      });
+      gates.evaluate("sdk", bundle, response);
+      return gates.finish();
+    };
+    expect(run(false).fatal).toBe(false);
+    expect(run(true).issues.map((s) => s.split("/").at(-1)?.split(" ")[0])).toEqual(
+      expect.arrayContaining([
+        "leaf-fences",
+        "wrapper-selects",
+        "redundant-predicates",
+        "exists-alias",
+        "sql-bytes",
+        "repeated-table-refs",
+      ]),
+    );
+    telemetry.sql = ["SELECT 1 UNION ALL SELECT 2"];
+    telemetry.paramCount = 0;
+    expect(run(true).issues).toEqual([expect.stringContaining("max-union-branches")]);
+    telemetry.sql = ["SELECT 1 FROM LATERAL (SELECT 1) x"];
+    expect(run(true).issues).toEqual([expect.stringContaining("non-recursive-laterals")]);
+    telemetry.sql = ["SELECT c0 FROM role_rows"];
+    telemetry.paramCount = 0;
+    expect(run(true).fatal).toBe(false);
+  },
+);
+
+test("quality analysis scopes CTEs and exempts recursive steps and semi-joins", () => {
+  const { check } = scenario();
+  const { vector } =
+    check(`WITH RECURSIVE r AS (SELECT c0 FROM role_rows UNION ALL SELECT c0 FROM r OFFSET 0)
+  SELECT 1 FROM r JOIN r b ON true WHERE EXISTS (SELECT 1 FROM r OFFSET 0);
+  SELECT 1 FROM LATERAL (SELECT 1) x WHERE c0 IS NOT NULL AND (c0=1 OR c1=2)`);
+  expect(vector).toMatchObject({
+    repeatedTableRefs: 1,
+    leafFences: 0,
+    nonRecursiveLaterals: 1,
+    redundantPredicates: 0,
+  });
 });
