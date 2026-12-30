@@ -16,6 +16,8 @@ export type ShapeVector = {
   nonRecursiveLaterals: number;
   redundantPredicates: number;
   unprunedExistsAliases: number;
+  unprunedBooleanWrappers: number;
+  unnecessaryEscapeStrings: number;
   recursiveCteCount: number;
   nonRecursiveCteCount: number;
   joinCount: number;
@@ -47,6 +49,8 @@ export function analyzeSql(
     nonRecursiveLaterals: 0,
     redundantPredicates: 0,
     unprunedExistsAliases: 0,
+    unprunedBooleanWrappers: 0,
+    unnecessaryEscapeStrings: 0,
     recursiveCteCount: 0,
     nonRecursiveCteCount: 0,
     joinCount: 0,
@@ -70,7 +74,26 @@ export function analyzeSql(
   for (const sql of t.sql) {
     vector.sqlBytes += Buffer.byteLength(sql);
     const tree = parseSql(sql, dialect);
+    if (dialect === "pg") {
+      for (const [i, token] of tree.tokens.entries()) {
+        const prefix = tree.tokens[i - 1];
+        if (
+          token.kind === "literal" &&
+          token.text.startsWith("'") &&
+          !token.text.includes("\\") &&
+          prefix?.end === token.start &&
+          prefix.text.toUpperCase() === "E"
+        )
+          vector.unnecessaryEscapeStrings++;
+      }
+    }
     for (const statement of tree.children) {
+      if (
+        (op.kind === "authorize" ||
+          (op.kind === "query" && op.args.every((arg) => "bound" in arg))) &&
+        booleanWrapper(statement)
+      )
+        vector.unprunedBooleanWrappers++;
       measureQuality(statement, sql, dialect, vector);
       statements++;
       allEmpty &&= staticEmpty(statement);
@@ -414,6 +437,33 @@ function identity(stmt: Node) {
   return (
     inner.name === "SELECT" &&
     !inner.children.some((c) => ["GROUP", "LIMIT", "OFFSET", "FETCH"].includes(c.name ?? ""))
+  );
+}
+
+// Inspect the outer SELECT only. A DISTINCT projection inside EXISTS or a CTE
+// does not determine how the worker returns the boolean result.
+function booleanWrapper(statement: Node) {
+  if (statement.name === "query" && statement.children.some((c) => c.kind === "union"))
+    return false;
+  const select =
+    statement.name === "query" ? statement.children.find((c) => c.kind === "select") : statement;
+  if (
+    select?.name !== "DISTINCT" ||
+    select.children.some(
+      (c) => (c.name === "LIMIT" || c.name === "FETCH") && c.children.some((t) => t.name === "1"),
+    )
+  )
+    return false;
+  const columns = select.children.find((c) => c.name === "SELECT")?.children;
+  const sources = select.children.find((c) => c.name === "FROM")?.children;
+  const value = columns?.[0]?.children[0];
+  return (
+    columns?.length === 1 &&
+    columns[0].children.length === 1 &&
+    value?.kind === "literal" &&
+    value.name === "1" &&
+    sources?.length === 1 &&
+    sources[0].children[0]?.kind === "subquery"
   );
 }
 

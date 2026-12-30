@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { runLevel1Campaign, runLevel2Campaign, runScenarios } from "./campaign.js";
+import { runProveFanout } from "./prove-fanout.js";
 import { runFanout } from "./fanout.js";
 import { runNegativeCampaign } from "./negative.js";
 import { runReproducers } from "./reproducers.js";
 import type { WorkerCommand } from "./worker.js";
 
-const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|scenarios|fanout> [flags]
+const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|scenarios|fanout|prove-fanout> [flags]
   level1, level2: --worker [name=]cmd (repeatable), --aot-worker [name=]cmd (repeatable)
     --seeds N --aot-seeds N --seed-prefix STR --workers N --batch-size N --strict --out-dir DIR --json
   level1, level2: --include-prove
-  level1, level2, scenarios: --quality-gates [--max-union-branches N] [--max-repeated-table-refs N] [--max-sql-bytes N]
+  level1, level2, scenarios: --quality-gates [--max-union-branches N] [--max-repeated-table-refs N] [--max-sql-bytes N] [--max-subquery-depth N]
+  prove-fanout: --worker [name=]cmd --dialect pg|sqlite --level 1|2 --max-actual-rows N --json
   fanout: --worker [name=]cmd --rows N --max-actual-rows N --json
   level1, level2, scenarios: --dialect pg|sqlite
   level1, level2, scenarios: --baseline PATH [--replay-baseline] --manifest PATH --require-telemetry
@@ -43,6 +45,8 @@ async function main() {
       "quality-gates": { type: "boolean" },
       "max-union-branches": { type: "string" },
       "max-repeated-table-refs": { type: "string" },
+      level: { type: "string" },
+      "max-subquery-depth": { type: "string" },
       "max-sql-bytes": { type: "string" },
       rows: { type: "string" },
       "max-actual-rows": { type: "string" },
@@ -67,6 +71,11 @@ async function main() {
     },
   });
   const number = (value: string | undefined) => (value === undefined ? undefined : Number(value));
+  for (const flag of ["max-subquery-depth", "max-actual-rows"] as const) {
+    const value = values[flag];
+    if (value !== undefined && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))))
+      throw new Error("Invalid --" + flag);
+  }
   const workers = commands(values.worker);
   const common = {
     workers,
@@ -84,6 +93,7 @@ async function main() {
     qualityGates: values["quality-gates"],
     maxUnionBranches: number(values["max-union-branches"]),
     maxRepeatedTableRefs: number(values["max-repeated-table-refs"]),
+    maxSubqueryDepth: number(values["max-subquery-depth"]),
     maxSqlBytes: number(values["max-sql-bytes"]),
     baseline: values.baseline,
     replayBaseline: values["replay-baseline"],
@@ -96,13 +106,26 @@ async function main() {
   };
   if (campaign.includeProve && !["level1", "level2"].includes(mode))
     throw new Error("--include-prove requires level1 or level2");
-  if (mode !== "fanout" && (values.rows !== undefined || values["max-actual-rows"] !== undefined))
-    throw new Error("Row options require fanout");
+  if (values.level !== undefined && mode !== "prove-fanout")
+    throw new Error("--level requires prove-fanout");
+  if (values.rows !== undefined && mode !== "fanout") throw new Error("--rows requires fanout");
+  if (values["max-actual-rows"] !== undefined && !["fanout", "prove-fanout"].includes(mode))
+    throw new Error("--max-actual-rows requires fanout or prove-fanout");
+  if (mode === "prove-fanout") {
+    for (const flag of Object.keys(values))
+      if (!["worker", "dialect", "level", "max-actual-rows", "json"].includes(flag))
+        throw new Error("--" + flag + " is unsupported by prove-fanout");
+    if (values.level !== undefined && !["1", "2"].includes(values.level))
+      throw new Error("--level must be 1 or 2");
+  }
   if (
     !campaign.qualityGates &&
-    [campaign.maxUnionBranches, campaign.maxRepeatedTableRefs, campaign.maxSqlBytes].some(
-      (n) => n !== undefined,
-    )
+    [
+      campaign.maxUnionBranches,
+      campaign.maxRepeatedTableRefs,
+      campaign.maxSqlBytes,
+      campaign.maxSubqueryDepth,
+    ].some((n) => n !== undefined)
   )
     throw new Error("SQL limits require --quality-gates");
   if (campaign.replayBaseline && !campaign.baseline)
@@ -114,6 +137,14 @@ async function main() {
     throw new Error("Unsupported gate options");
   let summary;
   switch (mode) {
+    case "prove-fanout":
+      summary = await runProveFanout({
+        workers,
+        dialect: campaign.dialect,
+        level: values.level === "1" ? 1 : 2,
+        maxActualRows: number(values["max-actual-rows"]),
+      });
+      break;
     case "fanout":
       if (campaign.dialect !== "pg") throw new Error("fanout requires PostgreSQL");
       summary = await runFanout({
