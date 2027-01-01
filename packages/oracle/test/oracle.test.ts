@@ -447,3 +447,155 @@ test("checks grounded witnesses in order and permits omission for comparison-onl
   expect(check([])).toBe(true);
   expect(check([goal])).toBe(false);
 });
+
+test("general helpers extend facts and require globals only along reachable dependencies", () => {
+  const bundle = fixture();
+  Object.assign(bundle, { profile: "general" });
+  bundle.rules.allows = [];
+  bundle.rules.denies = [];
+  bundle.declarations.globals.push({ name: "target", typeName: "Node" });
+  bundle.rules.helpers.push(
+    rule("edge", [constant(entity("d")), { kind: "global", name: "target", typeName: "Node" }]),
+  );
+  const request = bundle.requests[0]!;
+  const query = request.operations[0]!;
+  request.operations = [
+    { kind: "query", id: "q", predicate: "blocked", args: [{ free: "a" }, { free: "b" }] },
+  ];
+  expect(() => evaluateBundle(bundle)).not.toThrow();
+  request.operations = [query];
+  expect(() => evaluateBundle(bundle)).toThrow("Missing global");
+  request.runtimeBindings = { target: entity("a") };
+  expect(() => evaluateBundle(bundle)).not.toThrow();
+});
+
+import { evaluateScript } from "../src/index.js";
+test("tag deletion, policy replacement and snapshot-local bindings preserve independent owners", () => {
+  const policy = fixture();
+  policy.requests = [];
+  policy.declarations.globals = [{ name: "actor", typeName: "Node" }];
+  const actor: RuleTerm = { kind: "global", name: "actor", typeName: "Node" };
+  policy.rules.helpers = [rule("reach", [actor, y], atom("edge", actor, y))];
+  const a = entity("a"),
+    b = entity("b"),
+    c = entity("c");
+  const query = {
+    kind: "evaluate" as const,
+    id: "q",
+    operations: [
+      { kind: "query" as const, id: "q", predicate: "reach", args: [{ free: "x" }, { free: "y" }] },
+    ],
+  };
+  const results = evaluateScript({
+    version: 1,
+    seed: "owners",
+    steps: [
+      { kind: "setPolicy", policy },
+      { kind: "letGlobal", name: "actor", value: a },
+      {
+        kind: "mutate",
+        inserts: [
+          { predicate: "edge", terms: [a, b], tags: ["one", "two"] },
+          { predicate: "edge", terms: [a, c], tags: [] },
+        ],
+        deletes: [
+          { predicate: "edge", terms: [{ kind: "wildcard" }, { kind: "wildcard" }], tags: [] },
+        ],
+      },
+      { kind: "mutate", deletes: [{ terms: [], tags: ["one"] }], inserts: [] },
+      {
+        ...query,
+        runtimeBindings: { actor: b },
+        contextFacts: [{ predicate: "edge", terms: [b, b] }],
+      },
+      query,
+      { kind: "setPolicy", policy: { ...policy, groundFacts: [] } },
+      query,
+      { kind: "mutate", deletes: [{ terms: [], tags: ["two"] }], inserts: [] },
+      query,
+    ],
+  });
+  expect(results.map((row) => row.operations[0]!.result)).toEqual(
+    [
+      [
+        [b, a],
+        [b, b],
+        [b, c],
+      ],
+      [
+        [a, b],
+        [a, c],
+      ],
+      [
+        [a, b],
+        [a, c],
+      ],
+      [[a, c]],
+    ].map((tuples) => ({ kind: "tuples", tuples })),
+  );
+});
+
+test.each(["allow", "deny"])(
+  "general profile combines declared %s facts and helper rules",
+  (name) => {
+    const bundle = fixture();
+    bundle.profile = "general";
+    bundle.rules = {
+      helpers: [rule(name, [constant(entity("b")), constant(str("read")), constant(entity("a"))])],
+      allows: [],
+      denies: [],
+    };
+    bundle.declarations.predicates.push({
+      name,
+      kind: "fact",
+      argTypes: ["Node", "string", "Node"],
+    });
+    bundle.groundFacts.push({ predicate: name, terms: [entity("a"), str("read"), entity("b")] });
+    bundle.requests[0]!.operations = [
+      {
+        id: "q",
+        kind: "query",
+        predicate: name,
+        args: [{ free: "x" }, { bound: str("read") }, { free: "y" }],
+      },
+    ];
+    expect(evaluateBundle(bundle)[0]!.operations[0]!.result).toEqual({
+      kind: "tuples",
+      tuples: [
+        [entity("a"), entity("b")],
+        [entity("b"), entity("a")],
+      ],
+    });
+  },
+);
+test("configured fact-only validation rejects negative references to helpers", () => {
+  const bundle = fixture();
+  bundle.negation = "fact_only";
+  bundle.rules.allows[0]!.body = and(atom("edge", x, y), {
+    kind: "not",
+    predicate: "reach",
+    terms: [x, y],
+  });
+  expect(() => evaluateBundle(bundle)).toThrow("fact-only");
+});
+
+test.each(["allow", "deny", "authorize"])(
+  "authorization rejects positive and negative %s body references",
+  (predicate) => {
+    for (const kind of ["atom", "not"] as const) {
+      const bundle = fixture();
+      if (predicate === "authorize")
+        bundle.declarations.predicates.push({
+          name: predicate,
+          kind: "fact",
+          argTypes: ["Node", "string", "Node"],
+        });
+      bundle.rules.helpers[0]!.body = and(atom("edge", x, y), {
+        kind,
+        predicate,
+        terms: [x, constant(str("read")), y],
+      });
+      expect(() => validateSemanticBundle(bundle)).toThrow("terminal");
+    }
+  },
+);

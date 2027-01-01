@@ -24,8 +24,21 @@ type Abi = {
     capacity: number,
     length: number,
   ): number;
+  verdict_session_describe(handle: bigint, out: number, capacity: number, length: number): number;
   verdict_session_free(handle: bigint): number;
 };
+export type FrontendRequest = {
+  policyVd: string;
+  profile?: string;
+  dialect?: "postgres" | "sqlite";
+  hostMode?: "" | "mapped" | "managed" | "test";
+  ignoreDatabaseDirectives?: boolean;
+  synthesizeUndeclaredFacts?: boolean;
+};
+export type FrontendResult =
+  | { accepted: false; errorMessage: string }
+  | { accepted: true; describe: Record<string, unknown> };
+class LoadError extends Error {}
 type Plan = { sql?: string; params: unknown[]; staticResult?: unknown };
 const kinds = { "sql.exists": "sql.isAuthorized", "sql.enumerate": "sql.authorizedIds" };
 
@@ -94,6 +107,30 @@ export class BloodOracle {
     };
   }
 
+  checkFrontend(req: FrontendRequest): FrontendResult {
+    this.close();
+    try {
+      this.call({
+        dialect: this.dialect === "pg" ? "postgres" : "sqlite",
+        profile: "",
+        ...req,
+        hostMode: req.hostMode || undefined,
+      });
+      const {
+        id: _,
+        ok: __,
+        compileMicros: ___,
+        ...describe
+      } = this.call({}, true) as Plan & Record<string, unknown>;
+      return { accepted: true, describe };
+    } catch (error) {
+      if (error instanceof LoadError) return { accepted: false, errorMessage: error.message };
+      throw error;
+    } finally {
+      this.close();
+    }
+  }
+
   close() {
     if (this.handle) this.abi.verdict_session_free(this.handle);
     this.handle = 0n;
@@ -101,7 +138,7 @@ export class BloodOracle {
   }
 
   /** The ABI writes little-endian u64 slots. Recreate views after every call because memory can grow. */
-  private call(request: object): Plan {
+  private call(request: object, describe = false): Plan {
     const e = this.abi;
     const input = Buffer.from(JSON.stringify(request));
     const allocate = (size: number) => {
@@ -120,9 +157,11 @@ export class BloodOracle {
         const allocated = capacity;
         const out = allocate(allocated);
         try {
-          const status = this.handle
-            ? e.verdict_session_compile(this.handle, ptr, input.length, out, capacity, slots + 8)
-            : e.verdict_session_load(ptr, input.length, slots, out, capacity, slots + 8);
+          const status = describe
+            ? e.verdict_session_describe(this.handle, out, capacity, slots + 8)
+            : this.handle
+              ? e.verdict_session_compile(this.handle, ptr, input.length, out, capacity, slots + 8)
+              : e.verdict_session_load(ptr, input.length, slots, out, capacity, slots + 8);
           const size = Number(read(slots + 8));
           if (status === 1 && size > capacity && Number.isSafeInteger(size)) {
             capacity = size;
@@ -131,7 +170,7 @@ export class BloodOracle {
           if (size > capacity || status === 1) throw new Error("Invalid Blood response size");
           const result = JSON.parse(Buffer.from(e.memory.buffer, out, size).toString());
           if (status !== 0 || !result.ok)
-            throw new Error(
+            throw new (this.handle ? Error : LoadError)(
               "Blood " + (result.error?.code ?? status) + ": " + result.error?.message,
             );
           if (!this.handle) {

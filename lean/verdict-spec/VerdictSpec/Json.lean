@@ -1,4 +1,4 @@
-import VerdictSpec.Evaluate
+import VerdictSpec.Script
 
 open Lean
 
@@ -169,7 +169,9 @@ def parseBundle (j : Json) : Except String SemanticBundle := do
   pure ⟨version, ← str j "seed", level, ← arr j "capabilities" Json.getStr?,
     decls, groups, ← str j "renderedPolicyVd",
     ← arr j "groundFacts" parseFact, ← arr j "physicalTables" parsePhysicalTable,
-    ← arr j "requests" parseRequest⟩
+    ← arr j "requests" parseRequest,
+    (← optional j "profile" Json.getStr?).getD "authorization",
+    (← optional j "negation" Json.getStr?).getD "stratified"⟩
 
 def parseWorkerRequest (j : Json) : Except String WorkerRequest := do
   pure ⟨← str j "id", ← field j "bundle" >>= parseBundle⟩
@@ -219,9 +221,46 @@ def resultJson : OperationResult → Json
   | .tuples tuples => Json.mkObj [("kind", "tuples"),
       ("tuples", .arr (tuples.map fun tuple => Json.arr (tuple.map valueJson).toArray).toArray)]
 
+def parseScriptTerm (j : Json) : Except String ScriptPatternTerm := do
+  match ← str j "kind" with
+  | "exact" => pure (.exact (← field j "value" >>= parseValue))
+  | "wildcard" => pure .wildcard
+  | "qualified" => pure (.qualified (← str j "typeName"))
+  | "named" => pure (.named (← str j "name") (← optional j "typeName" Json.getStr?))
+  | _ => throw "Invalid script pattern"
+
+def parseScriptStep (j : Json) : Except String ScriptStep := do
+  match ← str j "kind" with
+  | "setPolicy" =>
+    let mutableRules ← optional j "mutableRules" fun value => do
+      (← value.getArr?).toList.mapM fun item => do
+        pure (MutableRule.mk (← field item "rule" >>= parseRule) (← arr item "tags" Json.getStr?))
+    pure (.setPolicy (← field j "policy" >>= parseBundle) (mutableRules.getD []))
+  | "letGlobal" => pure (.letGlobal (← str j "name") (← field j "value" >>= parseValue))
+  | "evaluate" =>
+    let bindings := (← optional j "runtimeBindings" (record · parseValue)).getD []
+    let facts := (← optional j "contextFacts" (fun v => do (← v.getArr?).toList.mapM parseFact)).getD []
+    pure (.evaluate ⟨← str j "id", bindings, facts, ← arr j "operations" parseOperation⟩)
+  | "mutate" =>
+    let deletes ← arr j "deletes" fun d => do
+      let pred ← optional d "predicate" Json.getStr?
+      pure ⟨pred, ← arr d "terms" parseScriptTerm, ← arr d "tags" Json.getStr?⟩
+    let inserts ← arr j "inserts" fun i => do
+      pure ⟨← str i "predicate", ← arr i "terms" parseValue, ← arr i "tags" Json.getStr?⟩
+    pure (.mutate deletes inserts)
+  | _ => throw "Invalid script step"
+
+def parseScriptBundle (j : Json) : Except String ScriptBundle := do
+  pure ⟨← field j "version" >>= Json.getNat?, ← str j "seed", ← arr j "steps" parseScriptStep⟩
+
 def executeWorker (j : Json) : WorkerResponse :=
   let id := (str j "id").toOption.getD ""
-  match parseWorkerRequest j with
+  if let .ok script := field j "scriptBundle" then
+    if (str j "id").toOption.isNone then .error id "invalid-request" "Invalid worker request ID"
+    else match parseScriptBundle script >>= evalScript with
+      | .error message => .error id "evaluation-error" message
+      | .ok requests => .ok id requests
+  else match parseWorkerRequest j with
   | .error message => .error id "invalid-request" message
   | .ok request =>
     match evalBundle request.bundle with

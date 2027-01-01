@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline";
+import { evaluateScript } from "./script.js";
+
 import { evaluateBundle } from "./evaluator.js";
-import type { WorkerRequest, WorkerResponse } from "./types.js";
+import type { WorkerRequest, ScriptWorkerRequest, WorkerResponse } from "./types.js";
 
 if (process.argv[2] !== "--stdio") {
   process.stderr.write("Usage: verdict-oracle --stdio\n");
@@ -11,10 +13,17 @@ if (process.argv[2] !== "--stdio") {
     let id = "";
     let response: WorkerResponse;
     try {
-      const request = JSON.parse(line) as WorkerRequest;
+      const request = JSON.parse(line) as WorkerRequest | ScriptWorkerRequest;
       if (typeof request?.id !== "string") throw new Error("Invalid worker request ID");
       id = request.id;
-      response = { id, ok: true, requests: evaluateBundle(request.bundle) };
+      response = {
+        id,
+        ok: true,
+        requests:
+          "scriptBundle" in request
+            ? evaluateScript(request.scriptBundle!)
+            : evaluateBundle(request.bundle),
+      };
     } catch (error) {
       response = {
         id,

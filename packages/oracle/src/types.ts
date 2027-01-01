@@ -46,6 +46,8 @@ export type TableMappingDecl = {
 };
 export type GroundFact = { predicate: string; relation?: string; terms: GroundValue[] };
 export type SemanticBundle = {
+  profile?: "general" | "authorization";
+  negation?: "fact_only" | "stratified";
   version: 1;
   seed: string;
   level: "deductive" | "physical-sql";
@@ -123,6 +125,7 @@ export type OperationResult =
   | { kind: "tuples"; tuples: GroundValue[][] };
 export type RequestResult = { id: string; operations: { id: string; result: OperationResult }[] };
 export type WorkerRequest = { id: string; bundle: SemanticBundle };
+export type ScriptWorkerRequest = { id: string; scriptBundle: import("./script.js").ScriptBundle };
 export type WorkerResponse =
   | { id: string; ok: true; requests: RequestResult[] }
   | { id: string; ok: false; error: { code: string; message: string } };

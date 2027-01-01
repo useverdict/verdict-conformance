@@ -31,12 +31,13 @@ const WHERE_COMP_OPS: Record<ComparisonOp, string> = {
 /**
  * Deterministically render a structured SemanticBundle AST into Verdict `.vd` policy syntax.
  */
-export function renderPolicyVd(bundle: SemanticBundle): string {
+export function renderPolicyVd(bundle: SemanticBundle, script = false): string {
   for (const predicate of bundle.declarations.predicates) {
     if (predicate.argTypes.length < 1 || predicate.argTypes.length > 3)
       throw new Error(`Invalid .vd predicate arity for ${predicate.name}`);
   }
   const lines: string[] = [];
+  if (script) lines.push(`@profile("${bundle.profile ?? "authorization"}")`);
 
   if (bundle.level === "physical-sql") {
     const dialect =
@@ -48,6 +49,7 @@ export function renderPolicyVd(bundle: SemanticBundle): string {
     lines.push("");
   }
 
+  if (script) lines.push("@tag(#_program) {");
   for (const globalDecl of bundle.declarations.globals) {
     lines.push(`declare $${globalDecl.name}: ${renderVdType(globalDecl.typeName)};`);
   }
@@ -79,11 +81,16 @@ export function renderPolicyVd(bundle: SemanticBundle): string {
 
   if (factPredicates.length > 0) lines.push("");
 
+  if (script) {
+    for (const fact of bundle.groundFacts)
+      lines.push(`${fact.predicate}(${fact.terms.map(renderGroundValue).join(", ")});`);
+  }
   const allRules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
   for (const rule of allRules) {
     lines.push(renderRule(rule));
   }
 
+  if (script) lines.push("}");
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
@@ -108,7 +115,7 @@ function renderColumnName(column: string): string {
   return /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(column) ? column : renderStringLiteral(column);
 }
 
-function renderGroundValue(value: GroundValue): string {
+export function renderGroundValue(value: GroundValue): string {
   switch (value.kind) {
     case "bool":
       return value.value ? "true" : "false";
@@ -164,7 +171,7 @@ function renderCondition(condition: ConditionAst, parentKind?: "and" | "or"): st
   }
 }
 
-function renderRule(rule: RuleAst): string {
+export function renderRule(rule: RuleAst): string {
   const head = renderAtom(rule.head.predicate, rule.head.terms);
   const label = /^[a-zA-Z][a-zA-Z0-9_]*$/.test(rule.id) ? `${rule.id}: ` : "";
   if (!rule.body) return `${label}${head};`;

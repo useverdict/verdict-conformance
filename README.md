@@ -30,9 +30,9 @@ For wire contracts, capability gating, intra-engine parity checks, and persisten
 
 Verifying a SQL compiler requires an independent reference implementation, or oracle, that computes the expected authorization and query answers for any policy and dataset. Comparing a production compiler against a single reference written by the same team risks repeating the same blind spots in both. Verdict cross-checks three reference oracles with distinct architectures and lineages in a dedicated Triad campaign. Any disagreement fails verification. Production campaigns use Lean directly as their reference.
 
-- **Lean 4 (`lean/verdict-spec`):** Formalizes Verdict's core deductive semantics (`VerdictSpec/Core.lean`) and nullable physical table projection (`VerdictSpec/Mapping.lean`), with machine-checked proofs in `VerdictSpec/Proofs.lean` compiling with zero `sorry`, zero `admit`, and zero custom axioms. Lean compiles this proved specification directly into an executable oracle (`verdict-spec --stdio`).
+- **Lean 4 (`lean/verdict-spec`):** Formalizes Verdict's core deductive semantics (`VerdictSpec/Core.lean`), nullable physical table projection (`VerdictSpec/Mapping.lean`), and stateful script execution (`VerdictSpec/Script.lean`), with machine-checked proofs in `VerdictSpec/Proofs.lean` compiling with zero `sorry`, zero `admit`, and zero custom axioms. Lean compiles this proved specification directly into an executable oracle (`verdict-spec --stdio`).
 - **64-bit Soufflé (`runners/souffle`):** A mature, independently built C++ Datalog engine with a distinct internal execution architecture, hardened outside Verdict by another community. Because Verdict's core language rests on finite stratified Datalog, Soufflé evaluates the same policies and datasets directly as an external cross-check.
-- **`@useverdict/oracle` (`packages/oracle`):** A compact, straightforward, dependency-free TypeScript implementation of textbook stratified least-fixed-point evaluation and in-memory row projection, with zero imports from Verdict's compilers. Once certified against Lean 4 and Soufflé in the Triad campaign, it powers [`@useverdict/conformance`](packages/conformance/README.md) for fast, native-binary-free conformance checks inside Verdict's SDK repositories.
+- **`@useverdict/oracle` (`packages/oracle`):** A compact, straightforward, dependency-free TypeScript implementation of textbook stratified least-fixed-point evaluation, in-memory row projection, and stateful `ScriptBundle` execution, with zero imports from Verdict's compilers. Once certified against Lean 4 and Soufflé in the Triad campaign, it powers [`@useverdict/conformance`](packages/conformance/README.md) for fast, native-binary-free conformance checks inside Verdict's SDK repositories.
 
 ## Proven vs. empirically tested
 
@@ -73,6 +73,14 @@ Each workload runs sequential requests on a single compiled client to catch hot-
 
 `verdict-conformance scenarios` runs a bundled corpus of 19 committed `.vd` scenarios (38 dialect variants across PostgreSQL and SQLite, covering authorization and general profiles) in strict gate mode. Gate mode also runs on `level1` and `level2` when configured with a target manifest, known-failure baseline, or required telemetry, checking emitted SQL telemetry, dialect-specific CST structure, EXPLAIN index scans, and cross-target shape vectors.
 
+### Frontend conformance (`frontend`)
+
+`verdict-conformance frontend` checks `.vd` compiler frontend behavior across parsing, static validation, diagnostics, and `@profile("authorization")` / `@profile("general")` language rules, including general-profile `fact` declarations that also head helper rules.
+
+### Stateful scripts (`scripts`)
+
+`verdict-conformance scripts` (`--seeds` default `200`) runs multi-step `ScriptBundle` workloads (`setPolicy`, `mutate`, `letGlobal`, and `evaluate` steps) against SDK workers and the reference oracle, verifying policy reloads, fact insertions and deletions, script-level global rebinding, and per-evaluation isolation. Workers receive `{ id, scriptBundle }` and return `{ id, ok: true, requests: RequestResult[] }` for evaluation steps only.
+
 ### Malformed input safety (`fuzz:negative`)
 
 The negative campaign feeds malformed `.vd` policies (including zero-arity, excess-arity, and `bigint` entity mapping declarations) and invalid host-SQL templates into the Go and TypeScript parsers to confirm they return structured diagnostics without panicking or hanging.
@@ -83,17 +91,18 @@ This verification approach has caught real correctness bugs across both the Go a
 
 ## Repository layout
 
-| Path                                                      | Role                                                                                                                                                      |
-| :-------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`lean/verdict-spec/`](lean/verdict-spec/README.md)       | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                                                               |
-| [`packages/oracle/`](packages/oracle/README.md)           | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                                                           |
-| [`packages/conformance/`](packages/conformance/README.md) | `@useverdict/conformance`: portable workload generator, bundled SQL scenarios, CST/EXPLAIN gates, delta-debugging shrinker, and `verdict-conformance` CLI |
-| `runners/souffle/`                                        | Independent 64-bit Soufflé Datalog translator and runner                                                                                                  |
-| `runners/go/`                                             | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)                                          |
-| `runners/ts/`                                             | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)                                                  |
-| `harness/fuzzer/`                                         | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs                                      |
-| [`reproducers/`](reproducers/README.md)                   | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                                                               |
-| [`docs/architecture.md`](docs/architecture.md)            | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking                                        |
+| Path                                                          | Role                                                                                                                                                      |
+| :------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Language](spec/LANGUAGE.md) and [grammar](spec/verdict.ebnf) | Language semantics and EBNF syntax                                                                                                                        |
+| [`lean/verdict-spec/`](lean/verdict-spec/README.md)           | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                                                               |
+| [`packages/oracle/`](packages/oracle/README.md)               | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                                                           |
+| [`packages/conformance/`](packages/conformance/README.md)     | `@useverdict/conformance`: portable workload generator, bundled SQL scenarios, CST/EXPLAIN gates, delta-debugging shrinker, and `verdict-conformance` CLI |
+| `runners/souffle/`                                            | Independent 64-bit Soufflé Datalog translator and runner                                                                                                  |
+| `runners/go/`                                                 | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)                                          |
+| `runners/ts/`                                                 | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)                                                  |
+| `harness/fuzzer/`                                             | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs                                      |
+| [`reproducers/`](reproducers/README.md)                       | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                                                               |
+| [`docs/architecture.md`](docs/architecture.md)                | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking                                        |
 
 ## Running verification locally
 
@@ -133,6 +142,14 @@ node packages/conformance/dist/cli.js scenarios --dialect pg \
   --worker "go-pgx=runners/go/bin/verdict-go-worker --stdio --adapter pgx" \
   --worker "postgres-mapped=node runners/ts/dist/cli.js --stdio --backend postgres-mapped" \
   --baseline conformance-baseline.json --manifest conformance-manifest.json
+
+# Frontend: .vd frontend language and profile conformance
+node packages/conformance/dist/cli.js frontend --blood-wasm ./verdict.wasm \
+  --worker "frontend=./frontend-worker --stdio"
+
+# Scripts: stateful multi-step ScriptBundle differential testing (--seeds defaults to 200)
+node packages/conformance/dist/cli.js scripts --seeds 200 \
+  --worker "scripts=./script-worker --stdio"
 
 # Negative: malformed .vd policy and host-SQL no-panic checks
 pnpm fuzz:negative --seeds 100

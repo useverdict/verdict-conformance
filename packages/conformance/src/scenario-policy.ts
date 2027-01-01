@@ -49,6 +49,7 @@ export function parseScenarioPolicy(text: string, fixture: Fixture): SemanticBun
     level: "physical-sql",
     capabilities: [parsed.dialect === "pg" ? "core-mapped-pg" : "core-mapped-sqlite"],
     declarations: { entities: [], predicates: [], globals: parsed.globals, tables: [] },
+    profile: parsed.profile,
     rules: { helpers: [], allows: [], denies: [] },
     groundFacts: [],
     renderedPolicyVd: text,
@@ -214,10 +215,28 @@ function lower(parsed: Parsed, bundle: SemanticBundle) {
     if (!name) throw Error("Unresolved predicate " + key);
     atom.predicate = name;
   };
+  // Wildcard denials range over granted tuples. Mirror the grant rules in
+  // typed helpers so no rule body depends on a terminal authorization decision.
+  const grantRelations = new Map<string, string>();
+  const blanketIds = new Set([...blanketDenials].map((rule) => rule.id));
   for (const rule of expanded.values()) {
     const { head, body } = rule;
     rename(head);
-    if (body) visitAtoms(body, rename);
+    if (body)
+      visitAtoms(body, (atom) => {
+        rename(atom);
+        if (blanketIds.has(rule.id) && atom.predicate === "allow") {
+          const types = atom.terms.map((t) => termType(t)!);
+          const key = signature("allow", types);
+          let name = grantRelations.get(key);
+          if (!name) {
+            name = fresh("grant_domain");
+            grantRelations.set(key, name);
+            bundle.declarations.predicates.push({ name, kind: "derived", argTypes: types });
+          }
+          atom.predicate = name;
+        }
+      });
     const group =
       parsed.profile === "authorization" && head.terms.length === 3 && head.predicate === "allow"
         ? bundle.rules.allows
@@ -230,6 +249,20 @@ function lower(parsed: Parsed, bundle: SemanticBundle) {
         "rule_" +
         (bundle.rules.helpers.length + bundle.rules.allows.length + bundle.rules.denies.length),
     });
+  }
+  for (const rule of bundle.rules.allows) {
+    const name = grantRelations.get(
+      signature(
+        "allow",
+        rule.head.terms.map((t) => termType(t)!),
+      ),
+    );
+    if (name)
+      bundle.rules.helpers.push({
+        ...rule,
+        id: rule.id + "_domain",
+        head: { ...rule.head, predicate: name },
+      });
   }
   for (const rule of parsed.rules)
     if (!blanketDenials.has(rule) && ![...expanded.values()].some((r) => r.id === rule.id))

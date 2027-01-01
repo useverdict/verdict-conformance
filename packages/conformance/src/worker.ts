@@ -2,10 +2,12 @@ import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { isDeepStrictEqual } from "node:util";
+import type { FrontendRequest, FrontendResult } from "./blood-oracle.js";
 import type {
   OperationResult,
   RequestResult,
   SemanticBundle,
+  ScriptBundle,
   WorkerResponse,
 } from "@useverdict/oracle";
 /** Terminate a worker and its subprocesses. */
@@ -44,11 +46,12 @@ export type TargetWorkerResponse = WorkerResponseFor<TargetRequestResult>;
 /**
  * Persistent NDJSON stdio client for a SemanticBundle worker.
  */
-export class BundleWorker<R extends TargetRequestResult = RequestResult> {
+type Response<T> = ({ id: string; ok: true } & T) | Extract<WorkerResponse, { ok: false }>;
+class StdioWorker<T, Result> {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<
     string,
-    { resolve: (value: R[]) => void; reject: (error: Error) => void }
+    { resolve: (value: Result) => void; reject: (error: Error) => void }
   >();
   private nextId = 0;
   private stderr = "";
@@ -58,10 +61,10 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
 
   constructor(
     executable: string,
-    args = ["--stdio"],
-    label = "worker",
-    cwd?: string,
-    requireTelemetry = false,
+    args: string[],
+    label: string,
+    cwd: string | undefined,
+    decode: (response: T) => Result,
   ) {
     this.child = spawn(executable, args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -74,9 +77,9 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
     const rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     rl.on("line", (line) => {
       if (!line.trim()) return;
-      let response: WorkerResponseFor<R>;
+      let response: Response<T>;
       try {
-        response = JSON.parse(line) as WorkerResponseFor<R>;
+        response = JSON.parse(line) as Response<T>;
       } catch (error) {
         this.failAll(new Error(`Invalid JSON from ${label}: ${String(error)}`));
         return;
@@ -86,8 +89,7 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
       this.pending.delete(response.id);
       if (response.ok) {
         try {
-          validateTelemetry(response.requests, requireTelemetry);
-          entry.resolve(response.requests);
+          entry.resolve(decode(response));
         } catch (error) {
           entry.reject(new WorkerFailure("INVALID_TELEMETRY", String(error)));
         }
@@ -109,13 +111,13 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
     });
   }
 
-  evaluate(bundle: SemanticBundle): Promise<R[]> {
+  protected send(payloadBody: object): Promise<Result> {
     if (this.closed) return Promise.reject(new Error("BundleWorker is closed"));
     if (this.failure) return Promise.reject(this.failure);
     const id = `req_${this.nextId++}`;
-    return new Promise<R[]>((resolvePromise, rejectPromise) => {
+    return new Promise<Result>((resolvePromise, rejectPromise) => {
       this.pending.set(id, { resolve: resolvePromise, reject: rejectPromise });
-      const payload = JSON.stringify({ id, bundle }) + "\n";
+      const payload = JSON.stringify({ id, ...payloadBody }) + "\n";
       this.child.stdin.write(payload, (error) => {
         if (error) {
           this.pending.delete(id);
@@ -146,6 +148,42 @@ export class BundleWorker<R extends TargetRequestResult = RequestResult> {
     this.failure = error;
     for (const [, entry] of this.pending) entry.reject(error);
     this.pending.clear();
+  }
+}
+
+export class BundleWorker<R extends TargetRequestResult = RequestResult> extends StdioWorker<
+  { requests: R[] },
+  R[]
+> {
+  constructor(
+    executable: string,
+    args = ["--stdio"],
+    label = "worker",
+    cwd?: string,
+    requireTelemetry = false,
+  ) {
+    super(executable, args, label, cwd, (response) => {
+      validateTelemetry(response.requests, requireTelemetry);
+      return response.requests;
+    });
+  }
+  evaluate(bundle: SemanticBundle) {
+    return this.send({ bundle });
+  }
+  evaluateScript(scriptBundle: ScriptBundle) {
+    return this.send({ scriptBundle });
+  }
+}
+
+export class FrontendWorker extends StdioWorker<FrontendResult, FrontendResult> {
+  constructor(command: WorkerCommand) {
+    super(command.executable, command.args, command.name, command.cwd, (response) => {
+      if (typeof response.accepted !== "boolean") throw Error("Invalid frontend response");
+      return response;
+    });
+  }
+  frontend(request: FrontendRequest) {
+    return this.send({ op: "frontend", ...request });
   }
 }
 

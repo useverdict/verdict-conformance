@@ -1,0 +1,282 @@
+/*
+ * Verdict (.vd) Formal Grammar (W3C EBNF)
+ *
+ * Normative syntax for the Verdict logic language covering declarative
+ * programs, database-mapped programs, managed-store scripts, verification
+ * blocks, and inline tests.
+ *
+ * Companion specification: spec/LANGUAGE.md
+ */
+
+/* =========================================================================
+ * 1. Program & Scope Structure
+ * ========================================================================= */
+
+Program          ::= TopItem* EOF
+
+TopItem          ::= FileDirective
+                   | TagBlock
+                   | TestBlock
+                   | VerifyBlock
+                   | DataInvariantStmt
+                   | AssumeStmt
+                   | Statement
+
+FileDirective    ::= DatabaseDir
+                   | ProfileDir
+
+DatabaseDir      ::= '@database' '(' StringLit ')' ';'?
+ProfileDir       ::= '@profile'  '(' StringLit ')' ';'?
+
+TagBlock         ::= '@tag' '(' Tag ( ',' Tag )* ')' '{' TagBlockItem* '}' ';'?
+TagBlockItem     ::= TagBlock
+                   | FactDecl
+                   | ScalarDecl
+                   | ConstDecl
+                   | Clause
+                   | InsertStmt
+                   | DeleteStmt
+
+Statement        ::= FactDecl
+                   | ScalarDecl
+                   | ConstDecl
+                   | LetStmt
+                   | CommitBlock
+                   | DeleteStmt
+                   | QueryBlock
+                   | AssertionStmt
+                   | QueryStmt
+                   | Clause
+
+/* =========================================================================
+ * 2. Declarations & Directives
+ * ========================================================================= */
+
+FactDecl         ::= DeclAnnotation* ( Label ':' )? 'declare' PredName '(' DeclArgList? ')' ';'?
+
+DeclAnnotation   ::= TableAnnotation
+                   | PrimaryKeyAnn
+                   | WhereAnnotation
+                   | '@context'
+
+TableAnnotation  ::= '@table' '(' StringLit ( ',' ColumnSpec )+ ')'
+ColumnSpec       ::= ColumnName ':' StringLit
+ColumnName       ::= Ident | UnderscoreIdent | StringLit
+
+PrimaryKeyAnn    ::= '@primary_key' '(' StringLit ')'
+
+WhereAnnotation  ::= '@where' '(' WhereExpr ')'
+WhereExpr        ::= WhereOr
+WhereOr          ::= WhereAnd ( 'or' WhereAnd )*
+WhereAnd         ::= WhereAtom ( 'and' WhereAtom )*
+WhereAtom        ::= '(' WhereExpr ')'
+                   | WhereComparison
+WhereComparison  ::= ColumnName WhereNullOp 'null'
+                   | ColumnName WhereValueOp WhereValue
+WhereNullOp      ::= '==' | '!='
+WhereValueOp     ::= '==' | '!=' | '<' | '<=' | '>' | '>='
+WhereValue       ::= StringLit | BoolLit | IntLit | GlobalVar
+
+DeclArgList      ::= DeclArg ( ',' DeclArg )*
+DeclArg          ::= ( ( Ident | UnderscoreIdent ) ':' )? TypeRef
+                   | ScalarLiteral
+                   | '_' ( ':' TypeRef )?
+                   | '*'
+
+ScalarDecl       ::= ( Label ':' )? 'declare' GlobalVar ':' TypeRef ';'
+ConstDecl        ::= ( Label ':' )? 'const'   GlobalVar '=' ScalarLiteral ';'
+LetStmt          ::= ( Label ':' )? 'let'     GlobalVar '=' ScalarLiteral ';'
+
+/* =========================================================================
+ * 3. Rules, Ground Facts & Expressions
+ * ========================================================================= */
+
+Clause           ::= ( Label ':' )? Predicate ( 'if' BodyExpr )? Tag* ';'?
+
+BodyExpr         ::= OrExpr
+OrExpr           ::= AndExpr ( 'or' AndExpr )*
+AndExpr          ::= NotExpr ( 'and' NotExpr )*
+NotExpr          ::= 'not' NotExpr
+                   | BodyAtom
+
+BodyAtom         ::= '(' BodyExpr ')'
+                   | Comparison
+                   | BodyPredicate
+
+Comparison       ::= BodyTerm CompOp BodyTerm
+                   | CompFunc '(' BodyTerm ',' BodyTerm ')'
+CompOp           ::= '=' | '!=' | '<' | '<=' | '>' | '>='
+CompFunc         ::= 'eq' | 'neq' | 'lt' | 'lte' | 'gt' | 'gte'
+
+Predicate        ::= PredName '(' ArgList? ')'
+ArgList          ::= HeadArg ( ',' HeadArg )*
+HeadArg          ::= Term | Wildcard
+
+BodyPredicate    ::= PredName '(' BodyArgList? ')'
+BodyArgList      ::= BodyArg ( ',' BodyArg )*
+BodyArg          ::= Term | Wildcard | AttrAccess
+
+BodyTerm         ::= Term | AttrAccess
+AttrAccess       ::= Variable '.' Ident
+
+Term             ::= Identity
+                   | BoolLit
+                   | StringLit
+                   | IntLit
+                   | GlobalVar
+                   | Variable
+
+ScalarLiteral    ::= Identity
+                   | BoolLit
+                   | StringLit
+                   | IntLit
+
+Variable         ::= VarName ( ':' TypeRef )?
+Wildcard         ::= '_' ( ':' TypeRef )?
+TypeRef          ::= TypeName | PrimitiveType
+PrimitiveType    ::= 'int' | 'string' | 'boolean' | 'timestamptz'
+
+/* =========================================================================
+ * 4. Verification Blocks, Assumptions & Data Invariants
+ * ========================================================================= */
+
+VerifyBlock       ::= ( Label ':' )? 'verify' StringLit '{' VerifyItem* '}'
+VerifyItem        ::= AssumeStmt | VerifyAssert
+
+AssumeStmt        ::= ( Label ':' )? 'assume' BodyExpr ( 'if' BodyExpr )? ';'?
+VerifyAssert      ::= ( Label ':' )? 'assert' 'not'? Predicate ( 'if' BodyExpr )? ';'?
+
+DataInvariantStmt ::= '@data_invariant' ( '(' StringLit ')' )?
+                      ( Label ':' )? 'assume' DataInvariantBody ';'
+DataInvariantBody ::= ( 'not' 'not' )* InvariantAtom 'if' BodyExpr
+                    | 'not' ( 'not' 'not' )* InvariantConj ( 'if' BodyExpr )?
+InvariantConj     ::= InvariantConjItem ( 'and' InvariantConjItem )*
+InvariantConjItem ::= ( 'not' 'not' )* ( '(' InvariantConj ')' | Comparison | BodyPredicate )
+InvariantAtom     ::= ( 'not' 'not' )* ( '(' InvariantAtom ')' | Comparison | BodyPredicate )
+
+/* =========================================================================
+ * 5. Executable Scripts, Mutations, Queries & Inline Tests
+ * ========================================================================= */
+
+TestBlock        ::= ( Label ':' )? 'test' StringLit '{' TestItem* '}'
+TestItem         ::= TagBlock | Statement
+
+CommitBlock      ::= ( Label ':' )? 'commit' '{' CommitItem* '}' ';'?
+CommitItem       ::= CommitTagBlock
+                   | DeleteStmt
+                   | InsertStmt
+CommitTagBlock   ::= '@tag' '(' Tag ( ',' Tag )* ')' '{' CommitItem* '}' ';'?
+
+InsertStmt       ::= ( Label ':' )? Predicate Tag* ';'?
+
+DeleteStmt       ::= ( Label ':' )? 'delete' ( DeletePattern Tag? | Tag ) ';'?
+
+DeletePattern    ::= PredName '(' DeleteArgList? ')'
+DeleteArgList    ::= DeleteArg ( ',' DeleteArg )*
+DeleteArg        ::= ScalarLiteral
+                   | GlobalVar
+                   | Variable
+                   | Wildcard
+
+QueryBlock       ::= ( Label ':' )? 'query' '{' QueryBlockItem* '}' ';'?
+QueryBlockItem   ::= QueryTagBlock
+                   | FactDecl
+                   | LetStmt
+                   | Clause
+                   | QueryStmt
+                   | AssertionStmt
+QueryTagBlock    ::= '@tag' '(' Tag ( ',' Tag )* ')' '{' QueryTagBlockItem* '}' ';'?
+QueryTagBlockItem ::= QueryTagBlock
+                    | FactDecl
+                    | ScalarDecl
+                    | ConstDecl
+                    | Clause
+
+QueryStmt        ::= ( Label ':' )? QueryPredicate '?' ';'?
+
+AssertionStmt    ::= ( Label ':' )? 'assert' 'not'? QueryPredicate '?'?
+                     ( SetCompOp PredicateSet )? ';'?
+SetCompOp        ::= 'equals' | 'contains'
+PredicateSet     ::= '{' ( Predicate ( ',' Predicate )* ','? )? '}'
+
+QueryPredicate   ::= PredName '(' QueryArgList? ')'
+QueryArgList     ::= QueryArg ( ',' QueryArg )*
+QueryArg         ::= Term
+                   | DemandVar
+                   | Wildcard
+                   | QueryStar
+
+DemandVar        ::= '?' VarName ( ':' ( TypeRef | '*' ) )?
+QueryStar        ::= '*' ( ':' TypeRef )?
+
+/* =========================================================================
+ * 6. Lexical Grammar
+ * ========================================================================= */
+
+/* Whitespace and comments are ignored between tokens (except where no-space
+ * adjacency is required inside lexical tokens such as Identity and Tag). */
+Whitespace       ::= ( #x0020 | #x0009 | #x000D | #x000A )+
+LineComment      ::= '//' [^\n]*
+
+/* Tooling validation comment directive (at most one occurrence per key): */
+ValidateComment  ::= '//' [ \t]* '@verdict:validate' ( [ \t]+ ValidateOpt )+ [ \t]*
+ValidateOpt      ::= 'negation=' ( 'fact_only' | 'unrestricted' )
+                   | 'strict_arity=' ( 'warn' | 'off' )
+                   | 'mode=' ( 'program' | 'script' )
+
+/* Keywords:
+ *   Reserved (never valid as identifiers, labels, variables, or predicates):
+ *     'if' | 'and' | 'or' | 'not' | 'true' | 'false'
+ *
+ *   Contextual (valid as predicate names or labels when unambiguous):
+ *     'declare' | 'const' | 'let' | 'test' | 'assert' | 'commit' | 'delete'
+ *     | 'query' | 'verify' | 'assume' | 'equals' | 'contains' | 'null'
+ */
+ContextualKw     ::= 'declare' | 'const' | 'let' | 'test' | 'assert'
+                   | 'commit' | 'delete' | 'query' | 'verify' | 'assume'
+                   | 'equals' | 'contains' | 'null'
+
+PredName         ::= Ident | ContextualKw
+Label            ::= Ident | ContextualKw
+VarName          ::= Ident | UnderscoreIdent | 'verify' | 'assume'
+
+Ident            ::= [a-z] [a-zA-Z0-9_]*       /* excluding reserved keywords */
+UnderscoreIdent  ::= '_' [a-zA-Z0-9_]+         /* single-use variable */
+
+/* PascalCase entity type name; excludes reserved primitive spellings:
+ * Int, Integer, integer, Number, number, String, Boolean, Bool, bool */
+TypeName         ::= [A-Z] [a-zA-Z0-9_]*
+
+/* Typed identity: no whitespace around ':'. */
+Identity         ::= TypeName ':' ( StringLit | UnquotedId )
+UnquotedId       ::= '-'? [0-9]+
+                   | [a-zA-Z0-9_]+
+
+/* Signed 64-bit integer literal: -9223372036854775808 .. 9223372036854775807.
+ * No whitespace between '-' and the first digit; no floating-point literals. */
+IntLit           ::= '-'? [0-9]+
+
+BoolLit          ::= 'true' | 'false'
+
+/* Double-quoted UTF-8 string literal.
+ * Raw control characters below U+0020 (including newlines) are rejected.
+ * UTF-16 surrogate escapes (\uD800..\uDBFF) must be immediately followed by
+ * a low surrogate (\uDC00..\uDFFF); lone surrogates are rejected. */
+StringLit        ::= '"' StringChar* '"'
+StringChar       ::= [^"\\#x0000-#x001F]
+                   | EscapeSeq
+EscapeSeq        ::= '\\' ( '"' | '\\' | 'n' | 'r' | 't' )
+                   | '\\u' HexDigit HexDigit HexDigit HexDigit
+HexDigit         ::= [0-9a-fA-F]
+
+/* Global scalar variable: no built-in names are pre-defined. */
+GlobalVar        ::= '$' [a-zA-Z_] [a-zA-Z0-9_]*
+
+/* Metadata tag: no whitespace around '#' or ':'.
+ * Letter-prefixed keys ([a-zA-Z][a-zA-Z0-9_-]*, including #policy and
+ * #program) are unreserved ordinary user tags. Underscore-prefixed keys
+ * (_[a-zA-Z0-9_-]*) are syntactically valid and reserved for host metadata
+ * and protection (for example, #_program). */
+Tag              ::= '#' TagKey ( ':' TagValue )?
+TagKey           ::= [a-zA-Z_] [a-zA-Z0-9_-]*
+TagValue         ::= StringLit | [a-zA-Z0-9_.-]+

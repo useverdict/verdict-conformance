@@ -86,7 +86,7 @@ inductive RuleTerm where
   | wildcard (typeName : Option String)
   | const (value : GroundValue)
   | global (name typeName : String)
-  deriving Repr
+  deriving Repr, BEq
 
 inductive ConditionAst where
   | atom (predicate : String) (terms : List RuleTerm)
@@ -94,14 +94,14 @@ inductive ConditionAst where
   | cmp (op : ComparisonOp) (left right : RuleTerm)
   | and (items : List ConditionAst)
   | or (items : List ConditionAst)
-  deriving Repr
+  deriving Repr, BEq
 
 structure RuleAst where
   id : String
   predicate : String
   terms : List RuleTerm
   body : Option ConditionAst
-  deriving Repr
+  deriving Repr, BEq
 
 abbrev Bindings := List (String × GroundValue)
 abbrev Row := List (String × Option GroundValue)
@@ -201,6 +201,8 @@ structure SemanticBundle where
   groundFacts : List Fact
   physicalTables : List PhysicalTable
   requests : List BundleRequest
+  profile : String := "authorization"
+  negation : String := "stratified"
   deriving Repr
 
 structure WorkerRequest where

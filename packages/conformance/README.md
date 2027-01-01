@@ -33,6 +33,15 @@ verdict-conformance scenarios \
   --baseline ./conformance-baseline.json \
   --require-telemetry
 
+# Frontend: .vd frontend language, validation, and profile conformance
+verdict-conformance frontend --blood-wasm ./verdict.wasm \
+  --worker "frontend=./frontend-worker --stdio"
+
+
+# Scripts: stateful multi-step ScriptBundle differential testing (--seeds defaults to 200)
+verdict-conformance scripts --seeds 200 \
+  --worker "scripts=./script-worker --stdio"
+
 # Negative: mutated .vd policies and host-SQL templates must return structured responses without panics or hangs
 verdict-conformance negative \
   --worker "go-negative=./bin/drtworker --negative-stdio" \
@@ -59,6 +68,8 @@ In legacy `level1` and `level2` runs (without gate flags), a discrepancy causes 
 | `level1`       | Compare deductive evaluation (`authorize`, `enumerate`, `filter`, `query`) against the oracle             | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--seeds` (`200`), `--aot-seeds`, `--workers`, `--batch-size`, `--strict`, `--include-prove`, `--quality-gates [--max-union-branches N] [--max-repeated-table-refs N] [--max-sql-bytes N] [--max-subquery-depth N]`, `--baseline PATH`, `--replay-baseline`, `--manifest PATH`, `--require-telemetry` |
 | `level2`       | Compare mapped physical SQL tables (`@table`, `@where`, `sql.exists`, `sql.enumerate`)                    | Same options as `level1`                                                                                                                                                                                                                                                                                                                                                                       |
 | `scenarios`    | Run the 19 committed `.vd` scenarios (38 `pg` and `sqlite` variants) in strict gate mode                  | `--dialect pg\|sqlite` (`pg` default), `--worker [name=]cmd`, `--aot-worker [name=]cmd`, `--workers`, `--batch-size`, `--quality-gates [--max-union-branches N] [--max-repeated-table-refs N] [--max-sql-bytes N] [--max-subquery-depth N]`, `--baseline PATH`, `--replay-baseline`, `--manifest PATH`, `--require-telemetry`, `--json`                                                        |
+| `frontend`     | Check frontend acceptance and metadata against Blood                                                      | `--blood-wasm PATH`, `--worker [name=]cmd`, `--syntax-only-worker [name=]cmd`, `--seeds N`, `--json`                                                                                                                                                                                                                                                                                           |
+| `scripts`      | Compare script snapshots and verify proof witnesses                                                       | `--worker [name=]cmd`, `--allow-policy-swaps`, `--allow-mutable-rules`, `--seeds N`, `--out-dir DIR`, `--json`                                                                                                                                                                                                                                                                                 |
 | `prove-fanout` | Check proof witnesses and PostgreSQL row counts                                                           | `--worker [name=]cmd`, `--dialect pg\|sqlite`, `--level 1\|2`, `--max-actual-rows N`, `--json`                                                                                                                                                                                                                                                                                                 |
 | `fanout`       | Run 4 PostgreSQL fanout workloads and enforce a per-operation `EXPLAIN (ANALYZE, FORMAT JSON)` row budget | `--worker [name=]cmd`, `--rows` (`5000`, minimum `5`), `--max-actual-rows` (`50`), `--json`                                                                                                                                                                                                                                                                                                    |
 | `negative`     | Mutate policies and host-SQL templates; fail on unhandled crashes, panics, or timeouts                    | `--worker [name=]cmd`, `--seeds` (`1000`), `--timeout-ms` (`5000`), `--strict`, `--out-dir`, `--json`                                                                                                                                                                                                                                                                                          |
@@ -246,7 +257,16 @@ Use `generateProveFanoutBundles({ dialect, level })` to inspect the inputs. `run
 
 ## Committed scenario corpus
 
-`scenarios(dialect)` loads 19 committed `.vd` scenarios (38 dialect variants: `policy.vd` for `pg` and `policy.sqlite.vd` for `sqlite`, plus `scenario.json` per scenario) under `scenarios/`. `parseScenarioPolicy(text, fixture)` parses committed policies independently of any SDK compiler, preserves the original source in `renderedPolicyVd`, supports both `@profile("authorization")` and `@profile("general")`, binds wildcard `deny` heads against `allow` tuples for enumeration, and performs typed specialization for overloaded predicates using `sourceName`, `inputWildcards`, and typed `relation` metadata on `query`, `prove`, and context facts (`GroundFact.relation`).
+`scenarios(dialect)` loads 19 committed `.vd` scenarios (38 dialect variants: `policy.vd` for `pg` and `policy.sqlite.vd` for `sqlite`, plus `scenario.json` per scenario) under `scenarios/`. `parseScenarioPolicy(text, fixture)` parses committed policies independently of any SDK compiler, preserves the original source in `renderedPolicyVd`, supports both `@profile("authorization")` and `@profile("general")` (including general-profile `fact` declarations that also head helper rules), binds wildcard `deny` heads against `allow` tuples for enumeration, and performs typed specialization for overloaded predicates using `sourceName`, `inputWildcards`, and typed `relation` metadata on `query`, `prove`, and context facts (`GroundFact.relation`).
+
+## Frontend conformance (`frontend`) and stateful scripts (`scripts`)
+
+Use `--blood-wasm PATH`, `--sql-oracle-wasm PATH` or `VERDICT_BLOOD_WASM` to select a local compiler. The pinned v0.0.7 release skips host-mode and verify cases. The summary lists skipped cases. Frontend workers receive `{ id, op: "frontend", policyVd, profile, hostMode, dialect, synthesizeUndeclaredFacts, ignoreDatabaseDirectives? }` and return `{ id, ok: true, accepted, describe?, errorMessage? }`. When `ignoreDatabaseDirectives` (optional boolean, default `false`) is `true`, managed mode accepts and ignores database directives instead of rejecting them. Comparison of `describe.dataInvariants` is currently strict, applying legacy-only normalization. The `--syntax-only-worker` flag restricts comparison to acceptance on syntax fixtures.
+
+Script workers must return a proof certificate for each `prove` operation. Single-policy bundles include `renderedScriptVd` with labeled queries and the protected base program rendered under `#_program`. The structured operations specify the filter candidates and proof goals. Use `--allow-policy-swaps` to exercise protected-program replacement through structured steps (policy swaps preserve existing mutable rules), and `--allow-mutable-rules` (default `false`) to include mutable (non-protected) rules in generated scripts.
+
+- **Frontend (`verdict-conformance frontend`):** Validates `.vd` frontend parsing, static checking, diagnostics, and `@profile("authorization")` / `@profile("general")` rules, including general-profile `fact` declarations that also head helper rules.
+- **Stateful scripts (`verdict-conformance scripts`):** Generates deterministic v1 `ScriptBundle` workloads (`--seeds` defaults to `200`) with schema `{ version: 1, seed: string, steps: ScriptStep[], renderedScriptVd?: string }`, where each `ScriptStep` is `setPolicy` (`{ policy: SemanticBundle, mutableRules?: { rule: RuleAst, tags: string[] }[] }`, loading or replacing the host-protected base program rendered under `#_program` alongside optional mutable rules), `mutate` (`{ inserts, deletes }`, rejecting reserved `#_*` tags, with at most one tag per delete and tag-only deletes removing that tag's user ownership from mutable facts and rules), `letGlobal` (`{ name, value }`), or `evaluate` (`{ id, operations, contextFacts?, runtimeBindings? }`). Workers receive `{ "id": string, "scriptBundle": ScriptBundle }` over NDJSON `stdin` and return `{ "id": string, "ok": true, "requests": RequestResult[] }` containing evaluation step results only, compared against `@useverdict/oracle`.
 
 ## Workload generator and extended operations
 
@@ -310,7 +330,7 @@ if (summary.fatal) {
 }
 ```
 
-Workers communicate over `stdin`/`stdout` using the line-delimited JSON `WorkerRequest` and `WorkerResponse` wire types exported by [`@useverdict/oracle`](../oracle/README.md). Batch ahead-of-time codegen workers (`--aot-worker`) read line-delimited JSON `{ "id": string, "bundle": SemanticBundle }` envelopes from `stdin` until EOF and write `[{ "mode": "specialized" | "shared", "responses": WorkerResponse[] }]` to `stdout`.
+Workers communicate over `stdin`/`stdout` using the line-delimited JSON `WorkerRequest` (`{ "id": string, "bundle": SemanticBundle }` or `{ "id": string, "scriptBundle": ScriptBundle }`) and `WorkerResponse` (`{ "id": string, "ok": true, "requests": RequestResult[] }`, containing evaluation step results only for `scriptBundle` requests) wire types exported by [`@useverdict/oracle`](../oracle/README.md). Batch ahead-of-time codegen workers (`--aot-worker`) read line-delimited JSON `{ "id": string, "bundle": SemanticBundle }` envelopes from `stdin` until EOF and write `[{ "mode": "specialized" | "shared", "responses": WorkerResponse[] }]` to `stdout`.
 
 ## License
 

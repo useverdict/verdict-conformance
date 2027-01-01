@@ -95,6 +95,15 @@ export function strataFor(rules: RuleAst[]): Map<string, number> {
 /** Reject malformed bundles and invalid references before evaluating requests. */
 export function validateSemanticBundle(input: unknown): asserts input is SemanticBundle {
   const bundle = input as SemanticBundle;
+  const general = bundle?.profile === "general";
+  requireValid(
+    general || bundle?.profile === undefined || bundle.profile === "authorization",
+    "Invalid profile",
+  );
+  requireValid(
+    bundle?.negation === undefined || ["fact_only", "stratified"].includes(bundle.negation),
+    "Invalid negation",
+  );
   requireValid(
     isObject(bundle) &&
       bundle.version === 1 &&
@@ -150,7 +159,8 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
   );
   for (const p of predicates) {
     requireValid(
-      (p.name !== "allow" && p.name !== "deny") ||
+      general ||
+        (p.name !== "allow" && p.name !== "deny") ||
         (Array.isArray(p.argTypes) && p.argTypes.length !== 3),
       "Reserved authorization predicate",
     );
@@ -198,7 +208,7 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
   const checkAtom = (predicate: string, terms: RuleTerm[]) => {
     requireValid(typeof predicate === "string" && Array.isArray(terms), "Invalid atom");
     const actual = terms.map(checkTerm);
-    if ((predicate === "allow" || predicate === "deny") && !pred.has(predicate)) {
+    if (!general && (predicate === "allow" || predicate === "deny") && !pred.has(predicate)) {
       requireValid(
         actual.length === 3 &&
           actual[1] === "string" &&
@@ -270,7 +280,8 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       );
       requireValid(
         group === "helpers"
-          ? pred.get(rule.head.predicate)?.kind === "derived"
+          ? pred.has(rule.head.predicate) &&
+              (general || pred.get(rule.head.predicate)?.kind === "derived")
           : rule.head.predicate === (group === "allows" ? "allow" : "deny"),
         "Invalid rule head predicate",
       );
@@ -299,7 +310,23 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       }
     }
   }
-  strataFor([...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies]);
+  const allRules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
+  if (!general) {
+    for (const rule of allRules)
+      for (const { predicate } of dependencies(rule.body))
+        requireValid(
+          !["allow", "deny", "authorize"].includes(predicate),
+          "Authorization terminal in rule body",
+        );
+  }
+  strataFor(allRules);
+  if (!general && bundle.negation === "fact_only") {
+    const derived = new Set(allRules.map((r) => r.head.predicate));
+    for (const rule of allRules)
+      for (const item of branches(rule.body).flat())
+        if (item.kind === "not")
+          requireValid(!derived.has(item.predicate), "Expected fact-only negation");
+  }
   const checkFact = (fact: SemanticBundle["groundFacts"][number], context: boolean) => {
     requireValid(isObject(fact) && Array.isArray(fact.terms), "Invalid fact");
     const declaration = pred.get(fact.relation ?? fact.predicate);
@@ -425,8 +452,18 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       validateValue(value);
       requireValid(globalTypes.get(name) === valueType(value), "Invalid runtime binding");
     }
-    for (const [name] of globalTypes)
-      requireValid(Object.hasOwn(request.runtimeBindings, name), "Missing global binding");
+
+    for (const rule of reachableRules(bundle, request)) {
+      const terms = [
+        ...rule.head.terms,
+        ...branches(rule.body)
+          .flat(2)
+          .flatMap((item) => (item.kind === "cmp" ? [item.left, item.right] : item.terms)),
+      ];
+      for (const term of terms)
+        if (term.kind === "global")
+          requireValid(Object.hasOwn(request.runtimeBindings, term.name), "Missing global binding");
+    }
     request.contextFacts.forEach((fact) => checkFact(fact, true));
     for (const operation of request.operations) {
       requireValid(isObject(operation) && typeof operation.id === "string", "Invalid operation ID");
@@ -537,4 +574,26 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       }
     }
   }
+}
+
+/** Follow positive and negative dependencies, including both authorization decisions. */
+export function reachableRules(
+  bundle: SemanticBundle,
+  request: SemanticBundle["requests"][number],
+) {
+  const rules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
+  const needed = new Set<string>();
+  for (const op of request.operations) {
+    if (op.kind === "query" || op.kind === "prove") needed.add(op.relation ?? op.predicate);
+    else {
+      needed.add("allow");
+      needed.add("deny");
+    }
+  }
+  for (const name of needed)
+    for (const rule of rules)
+      if (rule.head.predicate === name) {
+        for (const item of dependencies(rule.body)) needed.add(item.predicate);
+      }
+  return rules.filter((rule) => needed.has(rule.head.predicate));
 }

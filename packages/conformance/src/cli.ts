@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { runFrontend } from "./frontend.js";
+import { runScripts } from "./scripts.js";
 import type { CampaignOptions } from "./campaign.js";
 import { parseArgs } from "node:util";
 import { runLevel1Campaign, runLevel2Campaign, runScenarios } from "./campaign.js";
@@ -8,7 +10,9 @@ import { runNegativeCampaign } from "./negative.js";
 import { runReproducers } from "./reproducers.js";
 import type { WorkerCommand } from "./worker.js";
 
-const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|scenarios|fanout|prove-fanout> [flags]
+const help = `Usage: verdict-conformance <frontend|scripts|level1|level2|negative|reproducers|scenarios|fanout|prove-fanout> [flags]
+  frontend: --worker CMD --syntax-only-worker CMD --blood-wasm PATH --seeds N
+  scripts: --worker CMD --allow-policy-swaps --allow-mutable-rules --seeds N --out-dir DIR
   level1, level2: --worker [name=]cmd (repeatable), --aot-worker [name=]cmd (repeatable)
     --seeds N --aot-seeds N --seed-prefix STR --workers N --batch-size N --strict --out-dir DIR --json
   level1, level2: --include-prove
@@ -43,6 +47,10 @@ async function main() {
   const { values } = parseArgs({
     args,
     options: {
+      "blood-wasm": { type: "string" },
+      "syntax-only-worker": { type: "string", multiple: true },
+      "allow-policy-swaps": { type: "boolean" },
+      "allow-mutable-rules": { type: "boolean" },
       "sql-oracle": { type: "string" },
       "sql-oracle-release": { type: "string" },
       "sql-oracle-wasm": { type: "string" },
@@ -91,6 +99,28 @@ async function main() {
   };
   if (values.dialect !== undefined && values.dialect !== "pg" && values.dialect !== "sqlite")
     throw new Error("Invalid dialect");
+  if (mode === "frontend" || mode === "scripts") {
+    if (common.seeds !== undefined && (!Number.isSafeInteger(common.seeds) || common.seeds < 0))
+      throw Error("Invalid seeds");
+    if (values["blood-wasm"] && values["sql-oracle-wasm"]) throw Error("Specify one Wasm path");
+    if (mode === "scripts" && !workers.length) throw Error("scripts requires --worker");
+    const summary =
+      mode === "frontend"
+        ? await runFrontend({
+            ...common,
+            dialect: values.dialect === "pg" ? "postgres" : "sqlite",
+            syntaxOnlyWorkers: commands(values["syntax-only-worker"], "syntax"),
+            wasm: values["blood-wasm"] ?? values["sql-oracle-wasm"],
+          })
+        : await runScripts({
+            ...common,
+            allowPolicySwaps: values["allow-policy-swaps"],
+            allowMutableRules: values["allow-mutable-rules"],
+          });
+    console.log(JSON.stringify(summary, null, values.json ? 0 : 2));
+    process.exitCode = summary.fatal ? 1 : 0;
+    return;
+  }
   const sqlOracle = values["sql-oracle"];
   const sqlOracleRelease = values["sql-oracle-release"];
   const sqlOracleWasm = values["sql-oracle-wasm"];

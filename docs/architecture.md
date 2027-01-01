@@ -24,9 +24,33 @@ To exercise query planning, optimization passes, and physical SQL lowering direc
 Each `SemanticBundle` defines:
 
 1. **Declarations:** Entity types, predicates (arity 1 through 3), runtime `$globals`, constants, and (in Level 2) physical `@table` and `@where` mappings with optional B-tree `indexes` metadata.
-2. **Rules:** Helper rules, `allow` rules, and `deny` rules exercising joins, linear and mutual recursion, cross-component recursion, recursive lineage (`parent`, `has_ancestor`, `has_role`), pure positive Horn bundles, multi-literal disjunction chains, `fact_only` negation, and scalar comparisons.
+2. **Rules:** Helper rules, `allow` rules, and `deny` rules exercising joins, linear and mutual recursion, cross-component recursion, recursive lineage (`parent`, `has_ancestor`, `has_role`), pure positive Horn bundles, multi-literal disjunction chains, `fact_only` negation, and scalar comparisons. In general-profile bundles, declared `fact` predicates may also head helper rules.
 3. **Data:** Direct ground facts (Level 1) or physical table rows containing nullable columns, `NULL` values, duplicate rows, and PostgreSQL `uuid`, `bigint` (homogeneous `text` entity identities with `bigint` `int` columns), `text`, or `mixed` storage profiles (Level 2).
 4. **Sequential requests (`requests[]`):** Multiple requests executed in sequence on the **same** compiled client instance to verify cold-to-hot parameter cache rebinding and cross-type string collisions (`User:same`, `Document:same`, `"same"`), plus opt-in `includeProve` (`--include-prove` on `level1`/`level2` for fuzzed `prove` goals) and `extendedOperations` (`prove` goals and paired dual-fragment `sql.exists` modes).
+
+## `ScriptBundle` representation
+
+To verify stateful sessions across policy changes, fact mutations, and runtime global updates, the harness defines a v1 `ScriptBundle` workload format:
+
+```ts
+type ScriptBundle = {
+  version: 1;
+  seed: string;
+  steps: ScriptStep[];
+  renderedScriptVd?: string;
+};
+```
+
+Each `ScriptStep` is one of four sequential actions:
+
+| Step `kind` | Payload fields                                                                   | Semantics                                                                                                                                                                                                                                                                              |
+| ----------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setPolicy` | `{ policy: SemanticBundle, mutableRules?: { rule: RuleAst, tags: string[] }[] }` | Loads or replaces the active host-protected base program from `policy` (rendered under `@tag(#_program)` in `renderedScriptVd`), optionally adding mutable (non-protected) `mutableRules` (rejecting reserved `#_*` tags), while preserving existing mutable rules across policy swaps |
+| `mutate`    | `{ inserts, deletes }`                                                           | Applies insertions and deletions (rejecting reserved `#_*` tags; at most one tag per delete; tag-only deletes remove that tag's user ownership from mutable facts and rules without removing host-protected base assertions) to the current script state                               |
+| `letGlobal` | `{ name, value }`                                                                | Sets or updates a script-level runtime global binding for subsequent evaluations                                                                                                                                                                                                       |
+| `evaluate`  | `{ id, operations, contextFacts?, runtimeBindings? }`                            | Evaluates `operations` against the current policy, mutated state, and merged global/request bindings, emitting one `RequestResult`                                                                                                                                                     |
+
+Over the NDJSON worker protocol (`stdin`/`stdout`), script requests use `{ "id": string, "scriptBundle": ScriptBundle }`. Workers respond with `{ "id": string, "ok": true, "requests": RequestResult[] }` containing evaluation step results only, in the order the `evaluate` steps appear in `steps`. Non-evaluation steps (`setPolicy`, `mutate`, `letGlobal`) update state without adding entries to `requests`.
 
 ## Fuzzing campaigns
 
@@ -60,6 +84,14 @@ When a worker error matches a baseline entry, `Gates.evaluate` returns `"baselin
 ### PostgreSQL fanout row-budget checks
 
 `verdict-conformance fanout` (`runFanout`, `generateFanoutBundles`, and `generateFanoutWorkloads`) runs 4 indexed PostgreSQL `@table` workloads (`folder-admin-point-check`, `folder-small-enumerate`, `group-popular-doc-point-check`, and `multi-branch-lineage-point-check`) scaled to `--rows` (`rows`, default `5000`, minimum `5`). `generateFanoutWorkloads(rows = 5000)` returns `{ bundle, expected }[]` with closed-form `RequestResult[]` answers verified against `@useverdict/oracle` at `30` rows. Workers must supply `EXPLAIN (ANALYZE, FORMAT JSON)` telemetry on every operation; `runFanout` checks semantic parity via `compareCampaignResults` (using `@useverdict/oracle` through `100` rows and the closed-form `expected` results above `100` rows), sums `Actual Rows` across every plan node via `sumActualRows`, and fails when any operation exceeds `--max-actual-rows` (`maxActualRows`, default `50`) or omits valid analyzed plans.
+
+### Frontend conformance (`frontend`)
+
+`verdict-conformance frontend` tests `.vd` frontend parsing, static validation, diagnostics, host modes, and `@profile("authorization")` / `@profile("general")` semantics—including general-profile `fact` declarations that also head helper rules—against the reference oracle over the `{ id, op: "frontend", policyVd, profile, hostMode, dialect, synthesizeUndeclaredFacts, ignoreDatabaseDirectives? }` worker contract. Setting the optional `ignoreDatabaseDirectives` boolean to `true` instructs managed mode to accept and ignore database directives instead of rejecting them by default. Comparison of `describe.dataInvariants` is currently strict with legacy-only normalization.
+
+### Stateful scripts (`scripts`)
+
+`verdict-conformance scripts` (`--seeds` default `200`) generates deterministic `ScriptBundle` workloads and executes them over the `{ id, scriptBundle }` worker contract, checking every `evaluate` step's `RequestResult` against `@useverdict/oracle` (and Lean 4 `VerdictSpec/Script.lean` in repository audits). `--allow-policy-swaps` exercises protected-program replacement (preserving existing mutable rules), and `--allow-mutable-rules` (default `false`) enables mutable (non-protected) rules via `setPolicy.mutableRules` (rendered alongside the `#_program` base program while reserving `#_*` tags on mutations and delete selectors).
 
 ### Negative fuzzing (`pnpm fuzz:negative`)
 

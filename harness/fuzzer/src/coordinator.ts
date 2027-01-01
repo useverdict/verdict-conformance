@@ -4,6 +4,7 @@ import {
   BundleWorker as LeanSpecWorker,
   diffRequestResults,
   generateBundle,
+  generateScriptBundle,
   campaignLevel2Bundle,
   shrinkBundle,
 } from "@useverdict/conformance";
@@ -23,8 +24,8 @@ import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evaluateBundle } from "@useverdict/oracle";
-import type { RequestResult, SemanticBundle } from "@useverdict/oracle";
+import { evaluateBundle, evaluateScript, scriptSnapshots } from "@useverdict/oracle";
+import type { RequestResult, SemanticBundle, ScriptBundle } from "@useverdict/oracle";
 import { evaluateBatchWithSouffleAsync, evaluateWithSouffle } from "verdict-conformance-souffle";
 
 /** Resolve the compiled Lean `verdict-spec` binary from env or workspace root. */
@@ -62,6 +63,9 @@ export class LeanSpecPool {
     return worker.evaluate(bundle);
   }
 
+  evaluateScript(bundle: ScriptBundle) {
+    return this.workers[this.cursor++ % this.workers.length]!.evaluateScript(bundle);
+  }
   async close(): Promise<void> {
     await Promise.all(this.workers.map((worker) => worker.close()));
   }
@@ -152,12 +156,30 @@ export async function runTriadCampaign(
                 }),
         );
 
-        const [tsResults, souffleResults, leanResults] = await Promise.all([
-          Promise.resolve(bundles.map((bundle) => evaluateBundle(bundle))),
-          evaluateBatchWithSouffleAsync(bundles),
+        const scripts = batchTasks.map((t) =>
+          generateScriptBundle(t.seed, t.level === "physical-sql", true),
+        );
+        const [leanScripts, leanResults, souffleResults] = await Promise.all([
+          Promise.all(scripts.map((s) => leanPool.evaluateScript(s))),
           Promise.all(bundles.map((bundle) => leanPool.evaluate(bundle))),
+          evaluateBatchWithSouffleAsync([...bundles, ...scripts.flatMap(scriptSnapshots)]),
         ]);
-
+        const tsResults = bundles.map(evaluateBundle);
+        let offset = bundles.length;
+        for (const [index, script] of scripts.entries()) {
+          const expected = evaluateScript(script);
+          const issue =
+            diffRequestResults("oracle", expected, "lean", leanScripts[index]!) ??
+            diffRequestResults(
+              "oracle",
+              expected,
+              "souffle",
+              souffleResults.slice(offset, offset + expected.length).flat(),
+            );
+          if (issue)
+            throw Error("Script " + script.seed + " " + issue + " " + JSON.stringify(script));
+          offset += expected.length;
+        }
         for (let i = 0; i < bundles.length; i++) {
           const bundle = bundles[i]!;
           const tsRes = tsResults[i]!;
