@@ -70,20 +70,22 @@ for (const pkg of ["oracle", "conformance"]) {
   const manifest = JSON.parse(readFileSync("packages/" + pkg + "/package.json", "utf8"));
   if (manifest.license !== "Apache-2.0" || manifest.publishConfig?.access !== "public")
     errors.push(pkg + " must be public Apache-2.0");
-  const runtime = Object.entries(manifest.dependencies ?? {});
   if (
-    Object.keys(manifest.optionalDependencies ?? {}).length ||
-    Object.keys(manifest.peerDependencies ?? {}).length
+    Object.keys(manifest.dependencies ?? {}).length ||
+    Object.keys(manifest.optionalDependencies ?? {}).length
   )
-    errors.push(pkg + " has unexpected optional or peer dependencies");
+    errors.push(pkg + " has unexpected runtime or optional dependencies");
+  const peers = Object.entries(manifest.peerDependencies ?? {});
   if (
     pkg === "oracle"
-      ? runtime.length !== 0
-      : runtime.length !== 1 ||
-        runtime[0]?.[0] !== "@useverdict/oracle" ||
-        runtime[0]?.[1] !== "workspace:*"
+      ? peers.length !== 0
+      : peers.length !== 1 ||
+        peers[0][0] !== "@useverdict/oracle" ||
+        peers[0][1] !==
+          "^" + JSON.parse(readFileSync("packages/oracle/package.json", "utf8")).version ||
+        manifest.devDependencies?.["@useverdict/oracle"] !== "workspace:*"
   )
-    errors.push(pkg + " has unexpected runtime dependencies");
+    errors.push(pkg + " has unexpected peer dependencies");
   for (const field of [
     "dependencies",
     "devDependencies",

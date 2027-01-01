@@ -37,8 +37,9 @@ export class BloodOracle {
   constructor(
     private readonly dialect: Dialect,
     path?: string,
+    releasePath?: string,
   ) {
-    const bytes = loadBlood(path);
+    const bytes = loadBlood(path, undefined, undefined, releasePath);
     this.abi = new WebAssembly.Instance(new WebAssembly.Module(bytes), {})
       .exports as unknown as Abi;
     this.abi.__wasm_call_ctors();

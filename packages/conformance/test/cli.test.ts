@@ -229,6 +229,20 @@ test("Level 1 selects the SQLite analyzer and rejects invalid dialects", () => {
 
 test("proof and SQL limits reject invalid combinations", () => {
   for (const [args, error] of [
+    [["level2", "--sql-oracle-release", "file"], "requires --sql-oracle blood"],
+    [["level2", "--sql-oracle", "blood", "--sql-oracle-release", " "], "and a path"],
+    [
+      [
+        "level2",
+        "--sql-oracle",
+        "blood-strict",
+        "--sql-oracle-release",
+        "file",
+        "--sql-oracle-wasm",
+        "wasm",
+      ],
+      "mutually exclusive",
+    ],
     [["level1", "--sql-oracle", "blood"], "level2 or scenarios"],
     [["level2", "--sql-oracle", "unknown"], "Expected --sql-oracle blood or blood-strict"],
     [
@@ -295,10 +309,43 @@ test.each(["blood", "blood-strict"])(
       ],
       {
         encoding: "utf8",
-        env: { ...process.env, VERDICT_BLOOD_WASM: "missing-env.wasm" },
+        env: {
+          ...process.env,
+          VERDICT_BLOOD_WASM: "missing-env.wasm",
+          VERDICT_BLOOD_RELEASE: "missing-env.json",
+        },
       },
     );
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("missing-cli.wasm");
+  },
+);
+
+test.each(["blood", "blood-strict"])(
+  "%s uses the CLI release ahead of both environment paths",
+  (mode) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        "level2",
+        "--worker",
+        "test=unused",
+        "--sql-oracle",
+        mode,
+        "--sql-oracle-release",
+        "missing-cli.json",
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          VERDICT_BLOOD_WASM: "missing-env.wasm",
+          VERDICT_BLOOD_RELEASE: "missing-env.json",
+        },
+      },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("missing-cli.json");
   },
 );

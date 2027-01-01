@@ -30,6 +30,7 @@ export type TargetManifest = {
 export type GateOptions = {
   sqlOracle?: "blood" | "blood-strict";
   sqlOracleWasm?: string;
+  sqlOracleRelease?: string;
   qualityGates?: boolean;
   maxUnionBranches?: number;
   maxRepeatedTableRefs?: number;
@@ -102,7 +103,7 @@ export class Gates {
     allTargets = false,
   ) {
     if (options.sqlOracle && suite !== "level1")
-      this.oracle = new BloodOracle(dialect, options.sqlOracleWasm);
+      this.oracle = new BloodOracle(dialect, options.sqlOracleWasm, options.sqlOracleRelease);
     const entries = readBaseline(options.baseline).filter(
       (e) =>
         e.suite === suite &&

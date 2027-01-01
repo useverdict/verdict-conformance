@@ -22,12 +22,27 @@ type Release = {
 };
 
 /** Resolve the compiler synchronously for both campaigns and direct Gates callers. */
-export function loadBlood(path?: string, release?: Release, download = downloadArchive): Buffer {
-  const override = path ?? process.env.VERDICT_BLOOD_WASM;
+export function loadBlood(
+  path?: string,
+  release?: Release,
+  download = downloadArchive,
+  releasePath?: string,
+): Buffer {
+  if (path !== undefined && releasePath !== undefined)
+    throw new Error("Blood Wasm and release paths are mutually exclusive");
+  const override = path ?? (releasePath === undefined ? process.env.VERDICT_BLOOD_WASM : undefined);
+  const manifest =
+    releasePath ?? (path === undefined ? process.env.VERDICT_BLOOD_RELEASE : undefined);
+  if (override && manifest)
+    throw new Error("Set only one of VERDICT_BLOOD_WASM and VERDICT_BLOOD_RELEASE");
   if (override) return readFileSync(override);
   const pinned: Release =
-    release ??
-    JSON.parse(readFileSync(new URL("../fixtures/verdict-blood.json", import.meta.url), "utf8"));
+    manifest !== undefined
+      ? readRelease(manifest)
+      : (release ??
+        JSON.parse(
+          readFileSync(new URL("../fixtures/verdict-blood.json", import.meta.url), "utf8"),
+        ));
   const root =
     process.env.VERDICT_CONFORMANCE_CACHE_DIR ||
     join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "verdict-conformance");
@@ -68,6 +83,31 @@ export function loadBlood(path?: string, release?: Release, download = downloadA
     }
   }
   throw new Error("No writable Blood cache");
+}
+
+/** Validate the cache key and both digests before accessing the cache or network. */
+function readRelease(path: string): Release {
+  const data: Partial<Release> | null = JSON.parse(readFileSync(path, "utf8"));
+  function field(key: keyof Release) {
+    const value = data?.[key];
+    if (typeof value !== "string" || !value.trim()) throw new Error("Invalid Blood release " + key);
+    return value;
+  }
+  const version = field("version");
+  if (!/^[A-Za-z0-9._-]+$/.test(version) || version === "." || version === "..")
+    throw new Error("Invalid Blood release version");
+  function digest(key: "archiveSha256" | "wasmSha256") {
+    const value = field(key);
+    if (!/^[a-f0-9]{64}$/i.test(value)) throw new Error("Invalid Blood release " + key);
+    return value.toLowerCase();
+  }
+  return {
+    version,
+    archiveUrl: field("archiveUrl"),
+    archiveSha256: digest("archiveSha256"),
+    wasmEntry: field("wasmEntry"),
+    wasmSha256: digest("wasmSha256"),
+  };
 }
 
 function unwritable(error: unknown) {

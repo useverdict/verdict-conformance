@@ -36,12 +36,13 @@ try {
   const manifest = JSON.parse(
     execFileSync("tar", ["-xOf", conformance, "package/package.json"], { encoding: "utf8" }),
   );
-  if (manifest.dependencies["@useverdict/oracle"] !== JSON.parse(packedManifest).version)
-    throw new Error("Unexpected packed oracle version");
-  writeFileSync(
-    join(temp, "pnpm-workspace.yaml"),
-    "overrides:\n  '@useverdict/oracle': " + JSON.stringify("file:" + tarball) + "\n",
-  );
+  if (manifest.dependencies !== undefined || JSON.stringify(manifest).includes("workspace:"))
+    throw new Error("Expected no runtime dependencies or workspace specifiers");
+  if (
+    manifest.peerDependencies?.["@useverdict/oracle"] !==
+    "^" + JSON.parse(packedManifest).version
+  )
+    throw new Error("Unexpected packed oracle peer range");
   writeFileSync(
     join(temp, "package.json"),
     JSON.stringify({

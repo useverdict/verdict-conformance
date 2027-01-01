@@ -15,7 +15,7 @@ const help = `Usage: verdict-conformance <level1|level2|negative|reproducers|sce
   level1, level2, scenarios: --quality-gates [--max-union-branches N] [--max-repeated-table-refs N] [--max-sql-bytes N] [--max-subquery-depth N]
   prove-fanout: --worker [name=]cmd --dialect pg|sqlite --level 1|2 --max-actual-rows N --json
   fanout: --worker [name=]cmd --rows N --max-actual-rows N --json
-  level2, scenarios: --sql-oracle blood|blood-strict [--sql-oracle-wasm PATH]
+  level2, scenarios: --sql-oracle blood|blood-strict [--sql-oracle-wasm PATH | --sql-oracle-release PATH]
   level1, level2, scenarios: --dialect pg|sqlite
   level1, level2, scenarios: --baseline PATH [--replay-baseline] --manifest PATH --require-telemetry
   negative: --worker [name=]cmd --seeds N --seed-prefix STR --timeout-ms N --strict --out-dir DIR --json
@@ -44,6 +44,7 @@ async function main() {
     args,
     options: {
       "sql-oracle": { type: "string" },
+      "sql-oracle-release": { type: "string" },
       "sql-oracle-wasm": { type: "string" },
       "include-prove": { type: "boolean" },
       "quality-gates": { type: "boolean" },
@@ -91,16 +92,22 @@ async function main() {
   if (values.dialect !== undefined && values.dialect !== "pg" && values.dialect !== "sqlite")
     throw new Error("Invalid dialect");
   const sqlOracle = values["sql-oracle"];
+  const sqlOracleRelease = values["sql-oracle-release"];
   const sqlOracleWasm = values["sql-oracle-wasm"];
   if (sqlOracle !== undefined && sqlOracle !== "blood" && sqlOracle !== "blood-strict")
     throw new Error("Expected --sql-oracle blood or blood-strict");
-  if (sqlOracleWasm !== undefined && (!sqlOracleWasm || !sqlOracle))
+  if (sqlOracleRelease !== undefined && sqlOracleWasm !== undefined)
+    throw new Error("--sql-oracle-release and --sql-oracle-wasm are mutually exclusive");
+  if (sqlOracleRelease !== undefined && (!sqlOracleRelease.trim() || !sqlOracle))
+    throw new Error("--sql-oracle-release requires --sql-oracle blood or blood-strict and a path");
+  if (sqlOracleWasm !== undefined && (!sqlOracleWasm.trim() || !sqlOracle))
     throw new Error("--sql-oracle-wasm requires --sql-oracle blood or blood-strict and a path");
   if (sqlOracle && !["level2", "scenarios"].includes(mode))
     throw new Error("--sql-oracle requires level2 or scenarios");
   const campaign: CampaignOptions = {
     sqlOracle,
     sqlOracleWasm,
+    sqlOracleRelease,
     dialect: values.dialect === "sqlite" ? ("sqlite" as const) : ("pg" as const),
     ...common,
     includeProve: values["include-prove"],
