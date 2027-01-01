@@ -68,6 +68,24 @@ In legacy `level1` and `level2` runs (without gate flags), a discrepancy causes 
 
 In gate mode, the JSON summary includes `issues`, `skipped` (manifest-budget skip counts per target), `vectors` (per-target SQL shape metrics), `differences` (cross-target shape vector deltas), and `fatal` (`true` when `issues` is non-empty). When a worker returns an error response matched by an active baseline entry, `Gates.evaluate` returns `"baselined"` instead of `"failed"`; `verdict-conformance` campaigns (`runLevel1Campaign`, `runLevel2Campaign`, `runScenarios`) report those baselined errors under `scores[target].skipped` without incrementing the top-level `skipped` map or consuming the target's manifest skip budget.
 
+### Optional Blood SQL oracle (`--sql-oracle blood|blood-strict`)
+
+Pass `--sql-oracle blood` or `--sql-oracle blood-strict` (or `sqlOracle: "blood" | "blood-strict"` on `GateOptions`) on `level2` or `scenarios` to compare worker-emitted SQL against the reference Blood WebAssembly compiler (`verdict-blood`). The oracle is off by default; passing `--sql-oracle` to any other command or passing any value other than `blood` or `blood-strict` exits with an error.
+
+Passing `--sql-oracle blood` or `--sql-oracle blood-strict` puts `level2` into strict gate mode alongside `--quality-gates`, `--baseline`, `--manifest`, and `--require-telemetry` (`scenarios` always runs in strict gate mode).
+
+- **Modes and baseline handling:**
+  - `blood`: Emits only `<requestId>/<operationId>/sql-oracle/plan-shape` checks and ignores `normalized-cst` baseline entries so shared baselines do not report stale or unevaluated `normalized-cst` entries.
+  - `blood-strict`: Emits both `<requestId>/<operationId>/sql-oracle/plan-shape` and `<requestId>/<operationId>/sql-oracle/normalized-cst` checks.
+- **Eligible operations:** Runs on `physical-sql` bundles carrying the active dialect's mapped capability (`core-mapped-pg` for `pg` or `core-mapped-sqlite` for `sqlite`) for set operations that emit non-empty SQL telemetry (`authorize`, `enumerate`, `query`, `sql.exists`, `sql.enumerate`).
+- **Candidate queries:** The oracle extracts policy fragments from recognized `sql.exists` and `sql.enumerate` host queries, including paired columns. It compares compiler CTEs, joins, and fences inside those fragments.
+- **Surface normalization:** The oracle normalizes SQLite `main`, PostgreSQL `public`, and `fuzz_`/`vconf_` sandbox qualifiers on declared physical tables. It treats equivalent null tests, `!=` and `<>`, and equivalent cast type spellings alike.
+- **Skipped operations:** Skips `level1`, bundles without mapped `physical-sql` capabilities, `prove`, `filter`, `unsupported` operations, and operations that omit telemetry or return `sql: []`.
+- **Checks and baseline IDs:** Emits per-operation checks governed by the same `--baseline` rules as other gate checks:
+  - `<requestId>/<operationId>/sql-oracle/plan-shape` (`blood` and `blood-strict`): Fails when Blood compilation fails, Blood returns a static result while the worker emits SQL, or plan metrics diverge (recursive and non-recursive CTE counts, `UNION` branches, CTE materialization, `LATERAL` count, `OFFSET 0` count, and scanned base tables).
+  - `<requestId>/<operationId>/sql-oracle/normalized-cst` (`blood-strict` only): Fails when the alpha-normalized SQL CST diverges from Blood's output (normalizing CTE and source aliases, derived column names, parameter slots, and `AND`/`OR` operand order while preserving physical names and correlated references).
+- **WASM artifact, on-demand cache, and overrides:** Ships release metadata only in `fixtures/verdict-blood.json` (pinned to `useverdict/verdict-blood` `v0.0.4`, commit `565e436df5f5b522eb97a51d2bc65efa2fb56080`) with no committed `.wasm` binary and no new runtime dependencies. On demand, the oracle downloads the pinned release archive, verifies both the archive and extracted `verdict.wasm` SHA-256 digests, and atomically writes `blood/v0.0.4/verdict.wasm` under `$VERDICT_CONFORMANCE_CACHE_DIR` or `${XDG_CACHE_HOME:-~/.cache}/verdict-conformance` (falling back to `<tmpdir>/verdict-conformance`). To load a local binary instead—bypassing download and SHA-256 verification—pass `--sql-oracle-wasm <path>` (`sqlOracleWasm` on `GateOptions`) or set `VERDICT_BLOOD_WASM` (the explicit CLI/option path takes precedence over `VERDICT_BLOOD_WASM`; passing `--sql-oracle-wasm` without `--sql-oracle` exits with an error).
+
 ### Worker telemetry contract
 
 Workers may attach an optional `telemetry` object to each operation result in `requests[].operations[]`:

@@ -1,4 +1,4 @@
-import { parseSql } from "./sql-cst.js";
+import { collectReferences, parseSql } from "./sql-cst.js";
 import type { Node } from "./sql-cst.js";
 import type { Dialect } from "./sql-lexer.js";
 export { parseSql };
@@ -343,13 +343,6 @@ function isInputValue(node: Node): boolean {
 
 function ctes(clause: Node, body: Node[], dialect: Dialect, op: BundleOperation) {
   const key = (name: string) => (dialect === "sqlite" ? name.toLowerCase() : name);
-  function collectReferences(node: Node, refs: string[], shadowed = new Set<string>()) {
-    if (node.kind === "select" && node.children[0]?.kind === "with")
-      shadowed = new Set([...shadowed, ...node.children[0].children.map((c) => key(c.name!))]);
-    if (node.kind === "source" && node.name && !shadowed.has(key(node.name)))
-      refs.push(key(node.name));
-    for (const child of node.children) collectReferences(child, refs, shadowed);
-  }
   const graph = new Map<string, string[]>();
   let ordinary = 0;
   const nested = new Set<string>();
@@ -359,7 +352,7 @@ function ctes(clause: Node, body: Node[], dialect: Dialect, op: BundleOperation)
     let values = false;
     let outer = false;
     let physical = false;
-    collectReferences(cte, refs);
+    collectReferences(cte, refs, key);
     walk(cte, (node) => {
       if (node.kind === "select" && node.name === "VALUES")
         values = node.children.every(isInputValue);
@@ -386,7 +379,7 @@ function ctes(clause: Node, body: Node[], dialect: Dialect, op: BundleOperation)
     if (!(((host && (values || outer)) || (input && physical)) && !refs.length)) ordinary++;
   }
   const work: string[] = [];
-  for (const branch of body) collectReferences(branch, work);
+  for (const branch of body) collectReferences(branch, work, key);
   const reachable = new Map<string, string[]>();
   for (const name of work) {
     const refs = graph.get(name);
@@ -497,8 +490,7 @@ function measureQuality(statement: Node, sql: string, dialect: Dialect, vector: 
         refs.set(table, count);
         vector.repeatedTableRefs = Math.max(vector.repeatedTableRefs, count);
       }
-      if (!recursive && source?.kind === "subquery" && /^LATERAL\b/i.test(text(node)))
-        vector.nonRecursiveLaterals++;
+      if (!recursive && source?.kind === "subquery" && node.lateral) vector.nonRecursiveLaterals++;
     }
     if (node.kind === "select" && node.name !== "query") {
       const select = node.children.find((c) => c.name === "SELECT");
