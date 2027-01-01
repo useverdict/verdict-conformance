@@ -104,6 +104,7 @@ async function runCampaign(
   const suite = level === "level1" ? level : level + "-" + dialect;
   const gates =
     level === "scenarios" ||
+    options.sqlOracle ||
     options.qualityGates ||
     options.baseline ||
     options.manifest ||

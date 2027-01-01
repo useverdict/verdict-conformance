@@ -30,6 +30,11 @@ export type Node = {
   name?: string;
   alias?: string;
   qualifier?: string;
+  path?: string[];
+  materialization?: "MATERIALIZED" | "NOT MATERIALIZED";
+  lateral?: boolean;
+  columns?: string[];
+  modifier?: string;
 };
 export type Program = Node & { sql: string; tokens: Token[] };
 
@@ -103,7 +108,10 @@ export function parseSql(sql: string, dialect: Dialect): Program {
     } else if (isQuery(statement)) children.push(parseQuery(statement));
     else if (children.length === 0 && (i === parts.length || i === parts.length - 1)) {
       // Inline authorization fragments are expressions in a caller's SELECT.
-      children.push(node("projection", statement, expressions(statement)));
+      const list = statement.some((p) => key(p) === ",");
+      children.push(
+        node("projection", statement, list ? projections(statement) : expressions(statement)),
+      );
     } else throw new SyntaxError("Expected query at " + statement[0].start);
   }
   if (!children.length) throw new SyntaxError("Empty SQL");
@@ -141,13 +149,24 @@ function parseQuery(parts: Part[]): Node {
       const begin = i;
       const name = identifier(parts[i++]);
       if (!name) throw new SyntaxError("Missing CTE name");
-      if (parts[i]?.kind === "group") i++;
+      const columns = columnList(parts[i]);
+      if (columns) i++;
       if (key(parts[i++]) !== "AS") throw new SyntaxError("Missing CTE AS");
-      if (key(parts[i]) === "NOT" && key(parts[i + 1]) === "MATERIALIZED") i++;
+      const materialization =
+        key(parts[i]) === "NOT" && key(parts[i + 1]) === "MATERIALIZED"
+          ? "NOT MATERIALIZED"
+          : key(parts[i]) === "MATERIALIZED"
+            ? "MATERIALIZED"
+            : undefined;
+      if (materialization === "NOT MATERIALIZED") i++;
       if (key(parts[i]) === "MATERIALIZED") i++;
       const body = parts[i++];
       if (body?.kind !== "group") throw new SyntaxError("Missing CTE query");
-      ctes.push(node("cte", parts.slice(begin, i), [subquery(body)], name));
+      ctes.push({
+        ...node("cte", parts.slice(begin, i), [subquery(body)], name),
+        materialization,
+        columns,
+      });
       if (key(parts[i]) !== ",") break;
       i++;
     }
@@ -164,7 +183,10 @@ function parseQuery(parts: Part[]): Node {
     if (i < parts.length) {
       const modifier = key(parts[i + 1]);
       const end = i + (modifier === "ALL" || modifier === "DISTINCT" ? 2 : 1);
-      children.push(node("union", parts.slice(i, end), [], op));
+      children.push({
+        ...node("union", parts.slice(i, end), [], op),
+        modifier: end > i + 1 ? modifier : undefined,
+      });
       start = end;
       i = end - 1;
     }
@@ -234,6 +256,16 @@ function projections(parts: Part[]) {
   return result;
 }
 
+function typeSuffix(part: Part): string {
+  if (part.kind === "group") return "(" + part.items.map(typeSuffix).join("") + ")";
+  return part.kind === "word" ? " " + part.text : part.text;
+}
+
+function columnList(part: Part | undefined) {
+  if (part?.kind !== "group") return;
+  return part.items.filter((p) => key(p) !== ",").map((p) => identifier(p)!);
+}
+
 function sources(parts: Part[]) {
   const nodes: Node[] = [];
   let i = 0;
@@ -259,9 +291,11 @@ function sources(parts: Part[]) {
       !!alias &&
       (explicit || (!joins.has(key(parts[i])) && !["ON", "USING"].includes(key(parts[i]))));
     if (explicit && !hasAlias) throw new SyntaxError("Missing source alias");
+    let columns: string[] | undefined;
     if (hasAlias) {
       i++;
-      if (parts[i]?.kind === "group") i++;
+      columns = columnList(parts[i]);
+      if (columns) i++;
     }
     nodes.push({
       ...node(
@@ -271,6 +305,8 @@ function sources(parts: Part[]) {
         body[0]?.kind === "column" ? table : undefined,
       ),
       alias: hasAlias ? alias : undefined,
+      lateral: key(parts[start]) === "LATERAL",
+      columns,
     });
     const predicate = i;
     if (["ON", "USING"].includes(key(parts[i]))) {
@@ -353,6 +389,17 @@ function expressions(parts: Part[]): Node[] {
       const type = identifier(right);
       if (!type) throw new SyntaxError("Missing type or collation");
       let suffix = type;
+      if (
+        word === "::" &&
+        type === "timestamp" &&
+        parts
+          .slice(i + 1, i + 4)
+          .map(key)
+          .join(" ") === "WITH TIME ZONE"
+      ) {
+        suffix += " with time zone";
+        i += 3;
+      }
       while (key(parts[i + 1]) === "[" && key(parts[i + 2]) === "]") {
         suffix += "[]";
         i += 2;
@@ -390,7 +437,12 @@ function expressions(parts: Part[]): Node[] {
           )
             throw new SyntaxError("Invalid CAST type");
           result.push(
-            node("cast", parts.slice(start, i + 1), expressions(args.items.slice(0, as)), type),
+            node(
+              "cast",
+              parts.slice(start, i + 1),
+              expressions(args.items.slice(0, as)),
+              type + suffix.map(typeSuffix).join(""),
+            ),
           );
         } else
           result.push(node("function", parts.slice(start, i + 1), expressions(args.items), last));
@@ -402,6 +454,13 @@ function expressions(parts: Part[]): Node[] {
             [],
             last,
           ),
+          path:
+            i > start
+              ? parts
+                  .slice(start, i + 1)
+                  .filter((p) => key(p) !== ".")
+                  .map((p) => identifier(p) ?? "*")
+              : undefined,
           qualifier: i > start ? identifier(parts[i - 2]) : undefined,
         });
     } else if (part.kind === "parameter") result.push(node("parameter", [part], [], part.text));
@@ -418,4 +477,23 @@ function stringValue(text: string) {
     return text.slice(length, -length);
   }
   return text;
+}
+
+/** Find unqualified CTE references without crossing a nested declaration of the same name. */
+export function collectReferences(
+  node: Node,
+  refs: string[],
+  key: (name: string) => string,
+  shadowed = new Set<string>(),
+) {
+  if (node.kind === "select" && node.children[0]?.kind === "with")
+    shadowed = new Set([...shadowed, ...node.children[0].children.map((c) => key(c.name!))]);
+  if (
+    node.kind === "source" &&
+    node.name &&
+    !node.children[0].qualifier &&
+    !shadowed.has(key(node.name))
+  )
+    refs.push(key(node.name));
+  for (const child of node.children) collectReferences(child, refs, key, shadowed);
 }

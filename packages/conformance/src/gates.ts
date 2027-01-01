@@ -1,3 +1,5 @@
+import { BloodOracle } from "./blood-oracle.js";
+import { compareSql } from "./sql-oracle.js";
 import { readFileSync } from "node:fs";
 import { compareCampaignResults, isOptionalSkip } from "./level1.js";
 import { evaluateBundle } from "@useverdict/oracle";
@@ -26,6 +28,8 @@ export type TargetManifest = {
   skipReasons?: string[];
 };
 export type GateOptions = {
+  sqlOracle?: "blood" | "blood-strict";
+  sqlOracleWasm?: string;
   qualityGates?: boolean;
   maxUnionBranches?: number;
   maxRepeatedTableRefs?: number;
@@ -79,6 +83,7 @@ export function replaySeeds(
 }
 
 export class Gates {
+  private readonly oracle?: BloodOracle;
   readonly entries: BaselineEntry[];
   readonly issues: string[] = [];
   readonly vectors: Record<string, Record<string, ShapeVector>> = Object.create(null);
@@ -96,7 +101,13 @@ export class Gates {
     private readonly options: GateOptions,
     allTargets = false,
   ) {
-    const entries = readBaseline(options.baseline).filter((e) => e.suite === suite);
+    if (options.sqlOracle && suite !== "level1")
+      this.oracle = new BloodOracle(dialect, options.sqlOracleWasm);
+    const entries = readBaseline(options.baseline).filter(
+      (e) =>
+        e.suite === suite &&
+        !(options.sqlOracle === "blood" && e.check_id.endsWith("/sql-oracle/normalized-cst")),
+    );
     for (const limit of [
       options.maxUnionBranches,
       options.maxRepeatedTableRefs,
@@ -161,6 +172,7 @@ export class Gates {
     const manifest = this.manifests.get(target);
     const required = this.options.requireTelemetry || manifest?.requireTelemetry;
 
+    const tables = this.oracle && bundle.physicalTables.map((t) => t.tableName);
     const seed = bundle.seed;
     const outcomes = this.evaluated.get(target) ?? new Map<string, boolean>();
     if (outcomes.has(seed)) throw new Error("Duplicate evaluation " + target + " " + seed);
@@ -209,6 +221,11 @@ export class Gates {
     check("semantic", malformed);
     if (malformed) return "failed";
     check("telemetry", false);
+    const compile =
+      bundle.level === "physical-sql" &&
+      bundle.capabilities.includes(this.dialect === "pg" ? "core-mapped-pg" : "core-mapped-sqlite")
+        ? this.oracle?.forBundle(bundle)
+        : undefined;
     let skipped = false;
     for (const [r, request] of result.entries()) {
       for (const [o, output] of request.operations.entries()) {
@@ -249,6 +266,41 @@ export class Gates {
           if (!mismatch && !output.telemetry && op.kind.startsWith("sql."))
             this.verifiedInline.set(target, (this.verifiedInline.get(target) ?? 0) + 1);
           continue;
+        }
+        if (compile && op.kind !== "filter" && op.kind !== "prove") {
+          const prefix = id + "sql-oracle/";
+          try {
+            const plan = compile(input, op);
+            const { planShape, normalizedCst } = compareSql(
+              plan.sql,
+              output.telemetry.sql.join(";\n"),
+              this.dialect,
+              op.kind === "sql.exists",
+              {
+                tables,
+                compareCst: this.options.sqlOracle === "blood-strict",
+                enumerate: op.kind === "sql.enumerate",
+                ...(op.kind === "sql.exists"
+                  ? {
+                      actorColumn: op.actorColumn,
+                      resourceColumn: op.resourceColumn,
+                      candidateTypes: op.pairs
+                        ? undefined
+                        : new Set(
+                            op.candidateDomain.map((v) =>
+                              v.kind === "identity" ? v.entityType : v.kind,
+                            ),
+                          ).size,
+                    }
+                  : {}),
+              },
+            );
+            check(prefix + "plan-shape", !!planShape, planShape);
+            if (this.options.sqlOracle === "blood-strict")
+              check(prefix + "normalized-cst", !!normalizedCst, normalizedCst);
+          } catch (error) {
+            check(prefix + "plan-shape", true, String(error));
+          }
         }
         try {
           const { vector, failures } = analyzeSql(
@@ -304,6 +356,7 @@ export class Gates {
     return this.issues.length > before ? "failed" : skipped ? "partial" : "passed";
   }
   finish() {
+    this.oracle?.close();
     for (const target of this.names) {
       const floor = this.manifests.get(target)?.minVerifiedInlineOperations ?? 0;
       const count = this.verifiedInline.get(target) ?? 0;

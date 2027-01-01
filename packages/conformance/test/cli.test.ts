@@ -229,6 +229,12 @@ test("Level 1 selects the SQLite analyzer and rejects invalid dialects", () => {
 
 test("proof and SQL limits reject invalid combinations", () => {
   for (const [args, error] of [
+    [["level1", "--sql-oracle", "blood"], "level2 or scenarios"],
+    [["level2", "--sql-oracle", "unknown"], "Expected --sql-oracle blood or blood-strict"],
+    [
+      ["scenarios", "--sql-oracle-wasm", "local.wasm"],
+      "requires --sql-oracle blood or blood-strict",
+    ],
     [["level1", "--max-subquery-depth", "1"], "quality-gates"],
     [["level1", "--level", "1"], "prove-fanout"],
     [["prove-fanout", "--level", "3"], "level"],
@@ -271,3 +277,28 @@ test("prove-fanout forwards SQLite and deductive options without requiring plans
   expect(report.issues).toHaveLength(8);
   expect(report.issues.every((issue: string) => issue.endsWith("expected proof"))).toBe(true);
 });
+
+test.each(["blood", "blood-strict"])(
+  "%s uses the CLI compiler ahead of the environment",
+  (mode) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        "level2",
+        "--worker",
+        "test=unused",
+        "--sql-oracle",
+        mode,
+        "--sql-oracle-wasm",
+        "missing-cli.wasm",
+      ],
+      {
+        encoding: "utf8",
+        env: { ...process.env, VERDICT_BLOOD_WASM: "missing-env.wasm" },
+      },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("missing-cli.wasm");
+  },
+);
