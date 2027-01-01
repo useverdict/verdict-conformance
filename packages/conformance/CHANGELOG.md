@@ -1,5 +1,11 @@
 # @useverdict/conformance
 
+## 0.5.0
+
+### Minor Changes
+
+- db5d69f: Add an opt-in Blood WASM SQL oracle (`--sql-oracle blood` for plan-shape checks and `--sql-oracle blood-strict` for both plan-shape and normalized-CST checks, with `--sql-oracle-wasm <path>` and `VERDICT_BLOOD_WASM` overrides plus corresponding `GateOptions` fields) to `level2` and `scenarios` for PostgreSQL and SQLite mapped set operations with SQL telemetry. Ships pinned release metadata only for `useverdict/verdict-blood` `v0.0.4` (`565e436df5f5b522eb97a51d2bc65efa2fb56080`) with no new runtime dependencies, downloading and SHA-256-verifying both the release archive and extracted `verdict.wasm` on demand into an atomic local cache (`blood/v0.0.4/verdict.wasm`). `blood` emits `<request>/<operation>/sql-oracle/plan-shape` while ignoring `normalized-cst` baseline entries, `blood-strict` emits both `plan-shape` and `normalized-cst`, and both modes skip `prove`, `filter`, and unsupported operations while preserving compatibility with existing baselines.
+
 ## 0.4.0
 
 ### Minor Changes
