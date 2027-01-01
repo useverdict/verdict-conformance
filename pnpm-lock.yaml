@@ -202,14 +202,13 @@ importers:
         version: 24.19.5
 
   packages/conformance:
-    dependencies:
-      '@useverdict/oracle':
-        specifier: workspace:*
-        version: link:../oracle
     devDependencies:
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5
+      '@useverdict/oracle':
+        specifier: workspace:*
+        version: link:../oracle
 
   packages/oracle:
     devDependencies:

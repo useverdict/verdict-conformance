@@ -20,6 +20,45 @@ test("alpha equivalence preserves bindings across reordered predicates", () => {
   expect(compareSql("SELECT ?1, ?1", "SELECT ?3, ?3", "sqlite")).toEqual({});
   expect(compareSql("SELECT ?1, ?1", "SELECT ?, ?", "sqlite").normalizedCst).toBeTruthy();
 });
+const direct = "SELECT * FROM tbl";
+const alias = "WITH s AS NOT MATERIALIZED (SELECT * FROM tbl) SELECT * FROM s";
+const larger =
+  "WITH s AS (SELECT * FROM tbl WHERE true) SELECT * FROM s UNION ALL SELECT * FROM tbl";
+test("plan bounds allow fewer scans, CTEs and branches while strict comparison requires equality", () => {
+  expect(compareSql(larger, direct, "pg", false, { compareCst: false })).toEqual({});
+  expect(compareSql(larger, direct, "pg")).toMatchObject({
+    planShape: expect.any(String),
+    normalizedCst: expect.any(String),
+  });
+});
+test.each(["pg", "sqlite"] as const)("bare aliases count each physical scan in %s", (dialect) => {
+  for (const sql of [alias, alias.replace("NOT MATERIALIZED ", "")]) {
+    expect(compareSql(direct, sql, dialect, false, { compareCst: false })).toEqual({});
+    expect(compareSql(direct, sql, dialect).normalizedCst).toBeTruthy();
+    expect(
+      compareSql(direct, sql + " JOIN s b ON true", dialect, false, { compareCst: false })
+        .planShape,
+    ).toContain("scans");
+  }
+});
+test.each([
+  ["materialization", shared, shared.replace("NOT MATERIALIZED", "")],
+  ["materialization", direct, alias.replace("NOT MATERIALIZED", "MATERIALIZED")],
+  ["nonRecursiveCteCount", direct, alias.replace("FROM tbl", "FROM tbl WHERE true")],
+  ["unionBranchCount", "SELECT 1", "SELECT 1 UNION SELECT 2"],
+  ["laterals", direct, "SELECT * FROM LATERAL tbl"],
+  ["offsetZero", direct, direct + " OFFSET 0"],
+  ["scans", direct, direct + " JOIN tbl b ON true"],
+  ["scans", direct, "SELECT * FROM unknown_table"],
+  [
+    "recursiveCteCount",
+    "SELECT 1",
+    "WITH RECURSIVE w AS (SELECT 1 UNION SELECT * FROM w) SELECT * FROM w",
+  ],
+] as const)("plan bounds reject excess %s in %s vs %s", (metric, blood, target) => {
+  expect(compareSql(blood, target, "pg", false, { compareCst: false }).planShape).toContain(metric);
+});
+
 test.each([
   ["materialization", shared, shared.replace("NOT MATERIALIZED", "")],
   ["union", "SELECT 1", "SELECT 1 UNION ALL SELECT 2"],
@@ -53,7 +92,7 @@ test.each([
 });
 
 test.each(["pg", "sqlite"] as const)(
-  "Blood v0.0.4 matches its own SQL across %s scenarios and level2",
+  "Blood v0.0.7 matches its own SQL across %s scenarios and level2",
   (dialect) => {
     const oracle = new BloodOracle(dialect);
     const gates = new Gates("level2-" + dialect, dialect, ["blood"], { sqlOracle: "blood-strict" });
@@ -207,6 +246,35 @@ test("release verification rejects corrupt bytes and repairs the cache", () => {
     expect(loadBlood(undefined, release, download).toString()).toBe("wasm");
     expect(loadBlood(undefined, release, download).toString()).toBe("wasm");
     expect(download).toHaveBeenCalledTimes(1);
+    const manifest = join(dir, "release.json");
+    writeFileSync(manifest, JSON.stringify(release));
+    vi.stubEnv("VERDICT_BLOOD_RELEASE", manifest);
+    expect(loadBlood(undefined, undefined, download).toString()).toBe("wasm");
+    vi.stubEnv("VERDICT_BLOOD_WASM", "missing.wasm");
+    expect(() => loadBlood()).toThrow(/VERDICT_BLOOD_RELEASE/);
+    expect(loadBlood(cache).toString()).toBe("wasm");
+    vi.stubEnv("VERDICT_BLOOD_RELEASE", "missing.json");
+    expect(loadBlood(undefined, undefined, download, manifest).toString()).toBe("wasm");
+    expect(download).toHaveBeenCalledTimes(1);
+    for (const invalid of [
+      { version: ".." },
+      { version: "../bad" },
+      { version: "." },
+      { version: "a/b" },
+      { archiveUrl: " " },
+      { wasmEntry: null },
+      { archiveSha256: "a".repeat(63) },
+      { wasmSha256: "z".repeat(64) },
+    ]) {
+      writeFileSync(manifest, JSON.stringify({ ...release, ...invalid }));
+      expect(() => loadBlood(undefined, undefined, download, manifest)).toThrow(
+        Object.keys(invalid)[0],
+      );
+    }
+    writeFileSync(manifest, "{");
+    expect(() => loadBlood(undefined, undefined, download, manifest)).toThrow(SyntaxError);
+    vi.stubEnv("VERDICT_BLOOD_WASM", undefined);
+    vi.stubEnv("VERDICT_BLOOD_RELEASE", undefined);
     writeFileSync(cache, "broken");
     expect(loadBlood(undefined, release, download).toString()).toBe("wasm");
     expect(download).toHaveBeenCalledTimes(2);

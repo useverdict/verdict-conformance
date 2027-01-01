@@ -13,7 +13,7 @@ type Host = {
 };
 
 type Comparison = { planShape?: string; normalizedCst?: string };
-type Binding = { id: string; columns?: string[] };
+type Binding = { id: string; columns?: string[]; physicalTable?: string };
 type Scope = {
   depth: number;
   local: Binding[];
@@ -84,7 +84,8 @@ function compareNormalized(
   for (const key of Object.keys(left.shape) as (keyof Shape)[]) {
     const expected = JSON.stringify(left.shape[key]);
     const observed = JSON.stringify(right.shape[key]);
-    if (expected !== observed) changes.push(key + " Blood " + expected + " target " + observed);
+    if (compareCst ? expected !== observed : exceedsBound(key, left.shape, right.shape))
+      changes.push(key + " Blood " + expected + " target " + observed);
   }
   if (changes.length) result.planShape = changes.join("; ");
   if (compareCst && left.cst !== right.cst) {
@@ -94,6 +95,20 @@ function compareNormalized(
     result.normalizedCst = "Blood " + excerpt(left.cst) + " target " + excerpt(right.cst);
   }
   return result;
+}
+
+/** Compare counts independently so a missing scan cannot hide a new table. */
+function exceedsBound(key: keyof Shape, blood: Shape, target: Shape) {
+  if (key !== "scans" && key !== "materialization") return target[key] > blood[key];
+  const remaining = new Map<string, number>();
+  for (const item of blood[key]) remaining.set(item, (remaining.get(item) ?? 0) + 1);
+  for (const item of target[key]) {
+    if (key === "materialization" && item === "NOT MATERIALIZED") continue;
+    const count = remaining.get(item) ?? 0;
+    if (!count) return true;
+    remaining.set(item, count - 1);
+  }
+  return false;
 }
 
 /** Recognize only the outer candidate sources. Nested joins and CTEs belong to the compiler. */
@@ -281,6 +296,8 @@ function normalize(
   let lastSlot = 0;
   const sources = new Map<Node, string>();
   const ctes = new Map<Node, string>();
+  const aliasSources = new Set<Node>();
+  const bareCtes = new Set<Node>();
   // Escape literal and identifier text so only parameter nodes can introduce markers.
   const marker = /@\{(\d+)\}/g;
   const quote = (s: string) => JSON.stringify(s).replaceAll("@", "\\u0040");
@@ -305,7 +322,15 @@ function normalize(
           ctes.set(cte, id);
           scope.ctes.set(key(cte.name!), { id, columns: outputs(cte) });
         }
-        countCtes(withClause, shape, key);
+        for (const cte of withClause.children) {
+          const source = passThroughSource(cte);
+          if (!source || (!source.children[0].qualifier && scope.ctes.has(key(source.name!))))
+            continue;
+          scope.ctes.get(key(cte.name!))!.physicalTable = physicalTable(source);
+          aliasSources.add(source);
+          bareCtes.add(cte);
+        }
+        countCtes(withClause, shape, key, bareCtes);
       }
       const from = children.find((n) => n.name === "FROM");
       if (from) bindSources(from, scope);
@@ -395,6 +420,21 @@ function normalize(
     return branch ? outputs(branch) : [];
   }
 
+  /** Use the same schema normalization for direct and aliased scans. */
+  function physicalTable(source: Node) {
+    const path = source.children[0].path?.map(key) ?? [key(source.name!)];
+    if (
+      path.length === 2 &&
+      (path[0] === (dialect === "pg" ? "public" : "main") ||
+        (dialect === "pg" &&
+          /^(?:fuzz|vconf)_[a-z0-9_]+$/.test(path[0]) &&
+          host.tables?.includes(path[1])))
+    )
+      path.shift();
+    const table = path.join(".");
+    return table;
+  }
+
   function bindSources(from: Node, scope: Scope) {
     for (const source of from.children) {
       if (source.kind !== "source") continue;
@@ -402,17 +442,9 @@ function normalize(
       const alias = source.alias ?? source.name;
       const cte = source.name && !body.qualifier ? scope.ctes.get(key(source.name)) : undefined;
       if (source.name) {
-        const path = body.path?.map(key) ?? [key(source.name)];
-        if (
-          path.length === 2 &&
-          (path[0] === (dialect === "pg" ? "public" : "main") ||
-            (dialect === "pg" &&
-              /^(?:fuzz|vconf)_[a-z0-9_]+$/.test(path[0]) &&
-              host.tables?.includes(path[1])))
-        )
-          path.shift();
-        const table = path.join(".");
-        if (!cte) shape.scans.push(table);
+        const table = physicalTable(source);
+        if (cte?.physicalTable) shape.scans.push(cte.physicalTable);
+        else if (!cte && !aliasSources.has(source)) shape.scans.push(table);
         sources.set(source, cte?.id ?? quote(table));
       }
       const binding = {
@@ -485,10 +517,29 @@ function normalize(
   return { shape, cst };
 }
 
+/** Only a bare SELECT * can be charged at each reference instead of its definition. */
+function passThroughSource(cte: Node) {
+  if (cte.materialization === "MATERIALIZED" || cte.columns) return;
+  const query = cte.children[0].children[0];
+  if (query.children.length !== 1) return;
+  const select = query.children[0];
+  if (select.name !== "SELECT" || select.children.length !== 2) return;
+  const [projection, from] = select.children;
+  if (projection.children.length !== 1 || from.name !== "FROM" || from.children.length !== 1)
+    return;
+  const output = projection.children[0];
+  const star = output.children[0];
+  if (output.alias || output.children.length !== 1 || star.kind !== "operator" || star.name !== "*")
+    return;
+  const source = from.children[0];
+  if (source.name && !source.alias && !source.lateral) return source;
+}
+
 /** Count actual cycles, including ordinary CTEs alongside recursive ones in a WITH block. */
-function countCtes(clause: Node, shape: Shape, key: (name: string) => string) {
+function countCtes(clause: Node, shape: Shape, key: (name: string) => string, aliases: Set<Node>) {
   const graph = new Map<string, string[]>();
   for (const cte of clause.children) {
+    if (aliases.has(cte)) continue;
     const refs: string[] = [];
     collectReferences(cte, refs, key);
     graph.set(key(cte.name!), refs);

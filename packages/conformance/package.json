@@ -50,11 +50,12 @@
     "test": "vitest run",
     "check:package": "node ../../scripts/check-package.mjs"
   },
-  "dependencies": {
+  "devDependencies": {
+    "@types/node": "^24.19.5",
     "@useverdict/oracle": "workspace:*"
   },
-  "devDependencies": {
-    "@types/node": "^24.19.5"
+  "peerDependencies": {
+    "@useverdict/oracle": "^0.2.0"
   },
   "engines": {
     "node": ">=24"
