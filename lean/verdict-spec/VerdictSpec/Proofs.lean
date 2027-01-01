@@ -1,3 +1,4 @@
+import VerdictSpec.Script
 import VerdictSpec.Core
 import VerdictSpec.Mapping
 
@@ -1416,5 +1417,81 @@ theorem checkWitness_sound (globals : Bindings) (rules : List RuleAst) (base res
     have checked := h.2
     simp [List.isEmpty_iff, nonempty] at checked
     exact ⟨checked.1.1, checked.1.2, checkSteps_sound _ _ _ _ _ checked.2⟩
+
+theorem tuple_live_iff_owned (s : Store) (f : Fact) :
+    f ∈ activeFacts s ↔ ∃ o, (f,o) ∈ s := by
+  simp [activeFacts, List.mem_map, Prod.exists]
+
+theorem tag_filtered_delete_preserves_other_owners (s : Store) (d : ScriptDelete) (f : Fact) :
+    f ∈ activeFacts (applyDelete s d) ↔
+    ∃ o, (f,o) ∈ s ∧ (d.matches f = false ∨ d.removes o = false) := by
+  simp [tuple_live_iff_owned, applyDelete]
+
+theorem delete_preserves_program (s : Store) (batches : List (List ScriptDelete × List ScriptInsert))
+    (f : Fact) (h : (f,.program) ∈ s) :
+    (f,.program) ∈ batches.foldl (fun st (ds,is) => applyBatch st ds is) s := by
+  induction batches generalizing s with
+  | nil => exact h
+  | cons batch rest ih =>
+    apply ih
+    have afterDeletes (ds : List ScriptDelete) (st : Store) (owned : (f,.program) ∈ st) :
+        (f,.program) ∈ ds.foldl applyDelete st := by
+      induction ds generalizing st with
+      | nil => exact owned
+      | cons d ds step => exact step _ (by simp [applyDelete, owned, ScriptDelete.removes])
+    have afterInserts (is : List ScriptInsert) (st : Store) (owned : (f,.program) ∈ st) :
+        (f,.program) ∈ is.foldl applyInsert st := by
+      induction is generalizing st with
+      | nil => exact owned
+      | cons i is step => exact step _ (by simp [applyInsert, owned]; split <;> simp [owned])
+    exact afterInserts _ _ (afterDeletes _ _ h)
+
+theorem mem_applyInsert (s : Store) (i : ScriptInsert) (entry : Fact × OwnerTag) :
+    entry ∈ applyInsert s i ↔ entry ∈ s ∨ entry ∈ i.entries := by
+  simp only [applyInsert]
+  split
+  · rename_i h
+    simp at h
+    exact ⟨Or.inl, fun e => e.elim id (h entry.1 entry.2)⟩
+  · simp
+
+theorem applyBatch_delete_before_insert (s : Store) (ds : List ScriptDelete) (i : ScriptInsert) :
+    (⟨i.predicate,i.terms⟩ : Fact) ∈ activeFacts (applyBatch s ds [i]) := by
+  simp [applyBatch, tuple_live_iff_owned, mem_applyInsert, ScriptInsert.entries]
+  split
+  · exact ⟨.untagged, Or.inr (by simp)⟩
+  · rename_i h
+    cases he : i.tags with
+    | nil => simp [he] at h
+    | cons t ts => exact ⟨.user t, Or.inr (by simp [he])⟩
+
+theorem insert_idempotent (s : Store) (i : ScriptInsert) (rules : List RuleAst) (g : Bindings) :
+    evalCore rules (activeFacts (applyInsert (applyInsert s i) i)) g =
+    evalCore rules (activeFacts (applyInsert s i)) g := by
+  have h : i.entries.all (applyInsert s i).contains = true := by
+    simp [mem_applyInsert]
+    exact fun _ _ e => Or.inr e
+  rw [show applyInsert (applyInsert s i) i = applyInsert s i by
+    exact if_pos h]
+
+theorem delete_preserves_program_rule (rules : RuleStore) (rule : RuleAst) (d : ScriptDelete) :
+    (rule, .program) ∈ applyRuleDelete rules d ↔ (rule, .program) ∈ rules := by
+  simp [applyRuleDelete, ScriptDelete.removes]
+
+theorem tag_delete_rule_ownership (rules : RuleStore) (rule : RuleAst) (tag : String) :
+    let remaining := applyRuleDelete rules ⟨none, [], [tag]⟩
+    (rule, .user tag) ∉ remaining ∧
+      ((rule, .program) ∈ remaining ↔ (rule, .program) ∈ rules) := by
+  simp [applyRuleDelete, ScriptDelete.removes]
+
+theorem evaluateStep_preserves_store (s next : ScriptState) (request : BundleRequest) (result)
+    (h : evaluateStep s request = .ok (next,result)) :
+    next.store = s.store ∧ next.bindings = s.bindings := by
+  unfold evaluateStep at h
+  simp only [bind, Except.bind] at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  cases h
+  exact ⟨rfl,rfl⟩
 
 end VerdictSpec

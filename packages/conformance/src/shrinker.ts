@@ -475,7 +475,7 @@ function pruneUnusedDeclarations(bundle: SemanticBundle): SemanticBundle {
 /**
  * Zeller's delta-debugging (ddmin) over an array, keeping at least `minLength` items.
  */
-async function ddmin<T>(
+export async function ddmin<T>(
   items: readonly T[],
   minLength: number,
   test: (subset: T[]) => Promise<boolean>,

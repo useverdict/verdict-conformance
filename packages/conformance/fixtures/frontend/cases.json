@@ -1,0 +1,783 @@
+[
+  {
+    "name": "semicolons",
+    "policyVd": "p(1) p(2)",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": true
+  },
+  {
+    "name": "pair",
+    "policyVd": "p(\"\\uD83D\\uDE00\");",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": true
+  },
+  {
+    "name": "D800",
+    "policyVd": "p(\"\\uD800\");",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": true
+  },
+  {
+    "name": "DC00",
+    "policyVd": "p(\"\\uDC00\");",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": true
+  },
+  {
+    "name": "Integer",
+    "policyVd": "declare p(Integer);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "Bool",
+    "policyVd": "declare p(Bool);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "number",
+    "policyVd": "declare p(number);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "wildcard",
+    "policyVd": "p(1); r(_unused) if p(_unused);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "verify",
+    "policyVd": "p(1); verify \"ok\" { assert p(1); }",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "test",
+    "policyVd": "p(1); test \"ok\" { assert p(1); }",
+    "accepted": true,
+    "hostMode": "test",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "contextual",
+    "policyVd": "commit(1); delete(User:a); verify(User:a); query(1);",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": true
+  },
+  {
+    "name": "dot",
+    "policyVd": "has_attribute(User:a, \"name\", \"a\"); active(User:a); q(u) if active(u) and (u.name = \"a\" or u.name = \"b\");",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "globals",
+    "policyVd": "const $x = 1; declare $y: int; p(1); q($y) if p(1);",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "overload",
+    "policyVd": "p(1); p(1,2); p(1,2,3);",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "tags-mapped",
+    "policyVd": "@database(\"sqlite\") @tag(#a, #b:1) { @tag(#c) { p(1) #x; } }",
+    "accepted": true,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "missing-mapped",
+    "policyVd": "p(1);",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "mapping-mapped",
+    "policyVd": "@database(\"sqlite\") @table(\"items\", id: \"integer\") @where(id > 0) declare p(int);",
+    "accepted": true,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "commit-mapped",
+    "policyVd": "@database(\"sqlite\") p(1); commit {}",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "delete-mapped",
+    "policyVd": "@database(\"sqlite\") p(1); delete p(1);",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "let-mapped",
+    "policyVd": "@database(\"sqlite\") p(1); let $x = 1;",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "query-mapped",
+    "policyVd": "@database(\"sqlite\") p(1); query { p(1)?; }",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "ask-mapped",
+    "policyVd": "@database(\"sqlite\") p(1); p(1)?;",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "assert-mapped",
+    "policyVd": "@database(\"sqlite\") p(1); assert p(1);",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "tags-managed",
+    "policyVd": "@tag(#a, #b:1) { @tag(#c) { p(1) #x; } }",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "missing-managed",
+    "policyVd": "p(1);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "mapping-managed",
+    "policyVd": "@database(\"sqlite\") @table(\"items\", id: \"integer\") @where(id > 0) declare p(int);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "commit-managed",
+    "policyVd": "p(1); commit {}",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "delete-managed",
+    "policyVd": "p(1); delete p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "let-managed",
+    "policyVd": "p(1); let $x = 1;",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "query-managed",
+    "policyVd": "p(1); query { p(1)?; }",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "ask-managed",
+    "policyVd": "p(1); p(1)?;",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "assert-managed",
+    "policyVd": "p(1); assert p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "tags-test",
+    "policyVd": "@database(\"sqlite\") @tag(#a, #b:1) { @tag(#c) { p(1) #x; } }",
+    "accepted": true,
+    "hostMode": "test",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "missing-test",
+    "policyVd": "p(1);",
+    "accepted": true,
+    "hostMode": "test",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "mapping-test",
+    "policyVd": "@database(\"sqlite\") @table(\"items\", id: \"integer\") @where(id > 0) declare p(int);",
+    "accepted": true,
+    "hostMode": "test",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "ignore-database-directives",
+    "policyVd": "@database(\"sqlite\") @table(\"items\", id: \"integer\") @where(id > 0) declare p(int);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "ignoreDatabaseDirectives": true,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "cycle",
+    "policyVd": "p(1) if not q(1); q(1) if p(1);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "fact-only",
+    "policyVd": "p(1); q(1) if p(1); r(1) if not q(1);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "authorization",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "allow-authorization",
+    "policyVd": "allow(User:a, \"read\", Doc:b); q(1) if allow(User:a, \"read\", Doc:b);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "authorization",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "allow-general",
+    "policyVd": "allow(User:a, \"read\", Doc:b); q(1) if allow(User:a, \"read\", Doc:b);",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "deny-authorization",
+    "policyVd": "deny(User:a, \"read\", Doc:b); q(1) if deny(User:a, \"read\", Doc:b);",
+    "accepted": false,
+    "hostMode": "",
+    "profile": "authorization",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "deny-general",
+    "policyVd": "deny(User:a, \"read\", Doc:b); q(1) if deny(User:a, \"read\", Doc:b);",
+    "accepted": true,
+    "hostMode": "",
+    "profile": "general",
+    "syntaxOnlyCheck": false
+  },
+  {
+    "name": "where-global",
+    "policyVd": "declare $x: int; @database(\"sqlite\") @table(\"items\", id: \"integer\") @where(id > $x) declare p(int);",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "key",
+    "policyVd": "@database(\"sqlite\") @table(\"items\", id: \"integer\") @primary_key(\"missing\") declare p(int);",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "wildcard-only",
+    "policyVd": "p(1); q(1) if p(_);",
+    "accepted": true,
+    "profile": "general",
+    "hostMode": ""
+  },
+  {
+    "name": "sqlite-pg-only-type",
+    "policyVd": "@database(\"sqlite\") @table(\"items\", id: \"bigint\") declare p(int);",
+    "accepted": false,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "root-program-block",
+    "policyVd": "@profile(\"general\") @tag(#_program) { declare p(int); p(1); }",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "user-policy-tag",
+    "policyVd": "@profile(\"general\") @tag(#policy) { declare p(int); p(1); } @tag(#program) { p(2); }",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labels-mapped",
+    "policyVd": "@database(\"sqlite\"); @profile(\"general\"); @table(\"items\", id: \"integer\") @primary_key(\"id\") @where(id > 0) items_decl: declare p(int); @context ctx_decl: declare visible(Document);",
+    "accepted": true,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labels-globals",
+    "policyVd": "input: declare p(int); parameter: declare $g: int; limit: const $k = 1; hint: assume p(1); guard: verify \"ok\" { fact: p(1); }",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labels-test",
+    "policyVd": "p(1); sample: test \"ok\" { check: assert p(1); }",
+    "accepted": true,
+    "hostMode": "test",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labels-contextual",
+    "policyVd": "l1: verify(1); l2: query(1);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labels-tag",
+    "policyVd": "@tag(#a, #b) { fact: p(1) #c #d; rule: r(x) if p(x); }",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "named-parameters",
+    "policyVd": "declare edge(from: Node, to: Node);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "duplicate-label-0",
+    "policyVd": "a: declare p(int); a: const $k = 1;",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "duplicate-label-1",
+    "policyVd": "@tag(#x) { a: declare p(int); } a: verify \"ok\" {}",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "duplicate-label-2",
+    "policyVd": "a: test \"ok\" {} @data_invariant a: assume not p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "duplicate-label-3",
+    "policyVd": "a: declare $g: int; @context a: declare p(int);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labeled-commit",
+    "policyVd": "p(1); l1: commit {}",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labeled-delete",
+    "policyVd": "p(1); l1: delete p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labeled-query",
+    "policyVd": "p(1); l1: query {}",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labeled-assert",
+    "policyVd": "p(1); l1: assert p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labeled-let",
+    "policyVd": "p(1); l1: let $x = 1;",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "labeled-ask",
+    "policyVd": "p(1); l1: p(1)?;",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-positive",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume q(x) if p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-negative",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-conjunction",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not (p(x) and q(x));",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-negative-if",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not p(x) if q(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-parity",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not not q(x) if p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-ordinals",
+    "policyVd": "declare p(int); declare q(int); hint: assume p(1); @data_invariant(\"reason\") guard: assume not p(1); @data_invariant assume q(x) if p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-context",
+    "policyVd": "@context declare p(int); declare q(int); @data_invariant assume q(x) if p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-constant",
+    "policyVd": "declare p(int); declare q(int); const $limit = 3; @data_invariant assume x <= $limit if p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-attribute",
+    "policyVd": "declare has_attribute(User, string, int); declare p(User); @data_invariant assume x = User:a if p(x) and x.age > 0;",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-mapped",
+    "policyVd": "@database(\"sqlite\"); @table(\"items\", id: \"integer\") declare p(int); @data_invariant assume not p(1);",
+    "accepted": true,
+    "hostMode": "mapped",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-test",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not p(x);",
+    "accepted": true,
+    "hostMode": "test",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-empty",
+    "policyVd": "declare p(int); declare q(int); @data_invariant() assume not p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-semicolon",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not p(1)",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-premise",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume p(1);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-derived",
+    "policyVd": "declare p(int); declare q(int); q(x) if p(x); @data_invariant assume q(x) if p(x);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-undeclared",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume p(x) if missing(x);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-static",
+    "policyVd": "declare p(int); declare q(int); r(1); @data_invariant assume p(x) if r(x);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-runtime",
+    "policyVd": "declare p(int); declare q(int); declare $n: int; @data_invariant assume x = $n if p(x);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-nested",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not (p(x) and not q(x));",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-unbound",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume p(y) if q(x);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-inside-tag",
+    "policyVd": "declare p(int); declare q(int); @tag(#x) { @data_invariant assume not p(1); }",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-postfix",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not p(1) #tag;",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-invalid-or",
+    "policyVd": "declare p(int); declare q(int); @data_invariant assume not (p(x) or q(x));",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-allow-authorization",
+    "policyVd": "declare allow(int); declare p(int); @data_invariant assume allow(x) if p(x);",
+    "accepted": false,
+    "hostMode": "managed",
+    "profile": "authorization",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  },
+  {
+    "name": "invariant-allow-general",
+    "policyVd": "declare allow(int); declare p(int); @data_invariant assume allow(x) if p(x);",
+    "accepted": true,
+    "hostMode": "managed",
+    "profile": "general",
+    "syntaxOnlyCheck": false,
+    "dialect": "sqlite"
+  }
+]

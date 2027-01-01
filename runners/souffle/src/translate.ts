@@ -1,4 +1,4 @@
-import { canonicalizeGroundValue } from "@useverdict/oracle";
+import { canonicalizeGroundValue, reachableRules } from "@useverdict/oracle";
 import type {
   BundleRequest,
   ComparisonOp,
@@ -291,7 +291,7 @@ export function translateBundle(
       );
     }
 
-    for (const ast of [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies]) {
+    for (const ast of reachableRules(bundle, request)) {
       const names = new Map<string, string>();
       const term = (t: RuleTerm): string | number => {
         switch (t.kind) {

@@ -6,7 +6,7 @@ Machine-checked Lean 4 specification and executable reference oracle for Verdict
 
 `VerdictSpec` formalizes Verdict's core semantics and compiles this proved specification directly into an executable binary (`verdict-spec --stdio`). Every theorem in [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean) is checked by Lean's kernel across all valid policies, rule sets, and table inputs under `lake build`, with zero `sorry`, zero `admit`, and zero custom axioms.
 
-The specification covers core deductive evaluation over finite facts, rules, stratified negation, scalar comparisons, and runtime bindings, alongside `@where` filter evaluation and `NULL`-excluding, deduplicated table projection from raw database rows into clean facts before rules execute.
+The specification covers core deductive evaluation over finite facts, rules (including general-profile `fact` declarations that also head helper rules), stratified negation, scalar comparisons, and runtime bindings, alongside `@where` filter evaluation, `NULL`-excluding, deduplicated table projection from raw database rows into clean facts before rules execute, and stateful `ScriptBundle` execution (`VerdictSpec/Script.lean`) over `setPolicy`, `mutate`, `letGlobal`, and `evaluate` steps.
 
 Lean doesn't parse SQL strings, optimize query plans, or model PostgreSQL or SQLite internals. Instead, the differential fuzzer in [`../../harness/fuzzer/`](../../harness/fuzzer/) runs `verdict-spec --stdio` alongside the other independent reference oracles, executing Verdict's Go and TypeScript SQL compilers on real PostgreSQL and SQLite databases and checking their results against the reference oracles.
 
@@ -26,16 +26,17 @@ Key properties proved in [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean):
 
 ## File layout
 
-| File                                                                          | Responsibility                                                                                                                                     |
-| :---------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`VerdictSpec/Types.lean`](VerdictSpec/Types.lean)                            | Core values (`Identity`, `Int64`, `String`, `Bool`, `Timestamp`), rule ASTs, table mappings, and canonical ordering                                |
-| [`VerdictSpec/Core.lean`](VerdictSpec/Core.lean)                              | Inductive derivation rules (`Derives`, `SourceProgramDerives`) and computable stratified least-fixed-point evaluator (`evalCore`, `evalAuthorize`) |
-| [`VerdictSpec/Mapping.lean`](VerdictSpec/Mapping.lean)                        | `@where` filter evaluation and `NULL`-excluding table row projection (`projectRow`, `projectTables`)                                               |
-| [`VerdictSpec/Validate.lean`](VerdictSpec/Validate.lean)                      | Input bundle validation (stratification, range restriction, types, physical column-type and entity-cell mappings, `prove` goals)                   |
-| [`VerdictSpec/Evaluate.lean`](VerdictSpec/Evaluate.lean)                      | Request execution (`authorize`, `enumerate`, `filter`, `sqlExists`, `sqlEnumerate`, `prove`, `pairedExists`, `query`)                              |
-| [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean)                          | Machine-checked proofs covering the property families in the theorem map                                                                           |
-| [`VerdictSpec/Json.lean`](VerdictSpec/Json.lean)                              | NDJSON stdio wire serialization for the fuzzer harness                                                                                             |
-| [`VerdictSpec/Tests.lean`](VerdictSpec/Tests.lean) & [`Main.lean`](Main.lean) | Sanity checks and the `verdict-spec --stdio` CLI entrypoint                                                                                        |
+| File                                                                          | Responsibility                                                                                                                                                                   |
+| :---------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`VerdictSpec/Types.lean`](VerdictSpec/Types.lean)                            | Core values (`Identity`, `Int64`, `String`, `Bool`, `Timestamp`), rule ASTs, table mappings, and canonical ordering                                                              |
+| [`VerdictSpec/Core.lean`](VerdictSpec/Core.lean)                              | Inductive derivation rules (`Derives`, `SourceProgramDerives`) and computable stratified least-fixed-point evaluator (`evalCore`, `evalAuthorize`)                               |
+| [`VerdictSpec/Mapping.lean`](VerdictSpec/Mapping.lean)                        | `@where` filter evaluation and `NULL`-excluding table row projection (`projectRow`, `projectTables`)                                                                             |
+| [`VerdictSpec/Validate.lean`](VerdictSpec/Validate.lean)                      | Input bundle and script validation (stratification, range restriction, types, general-profile `fact` helper heads, physical column-type and entity-cell mappings, `prove` goals) |
+| [`VerdictSpec/Evaluate.lean`](VerdictSpec/Evaluate.lean)                      | Request execution (`authorize`, `enumerate`, `filter`, `sqlExists`, `sqlEnumerate`, `prove`, `pairedExists`, `query`)                                                            |
+| [`VerdictSpec/Script.lean`](VerdictSpec/Script.lean)                          | Stateful `ScriptBundle` execution (`setPolicy`, `mutate`, `letGlobal`, `evaluate`) returning `RequestResult[]` for evaluation steps only                                         |
+| [`VerdictSpec/Proofs.lean`](VerdictSpec/Proofs.lean)                          | Machine-checked proofs covering the property families in the theorem map                                                                                                         |
+| [`VerdictSpec/Json.lean`](VerdictSpec/Json.lean)                              | NDJSON stdio wire serialization for `SemanticBundle` (`{ id, bundle }`) and `ScriptBundle` (`{ id, scriptBundle }`) requests                                                     |
+| [`VerdictSpec/Tests.lean`](VerdictSpec/Tests.lean) & [`Main.lean`](Main.lean) | Sanity checks and the `verdict-spec --stdio` CLI entrypoint                                                                                                                      |
 
 ## Local build and audit
 

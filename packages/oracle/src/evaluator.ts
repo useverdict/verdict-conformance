@@ -8,7 +8,7 @@ import {
   valueType,
 } from "./canonical.js";
 import { projectTables } from "./mapping.js";
-import { validateSemanticBundle, strataFor, validateValue } from "./validate.js";
+import { reachableRules, validateSemanticBundle, strataFor, validateValue } from "./validate.js";
 import type {
   BundleOperation,
   BundleRequest,
@@ -122,11 +122,11 @@ function* solveAnd(
 /** Evaluate each request against its own finite, stratified relation closure. */
 export function evaluateBundle(bundle: SemanticBundle): RequestResult[] {
   validateSemanticBundle(bundle);
-  const rules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
-  const strata = strataFor(rules);
+
   const base = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
   return bundle.requests.map((request) => {
-    const relations = closure(rules, strata, base, request);
+    const rules = reachableRules(bundle, request);
+    const relations = closure(rules, strataFor(rules), base, request);
     return {
       id: request.id,
       operations: request.operations.map((operation) => ({
@@ -194,7 +194,7 @@ export function verifyProofWitness(
 ): boolean {
   validateSemanticBundle({ ...bundle, requests: [{ ...request, operations: [goal] }] });
   if (witness.kind !== "proof" || !Array.isArray(witness.steps)) return false;
-  const rules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
+  const rules = reachableRules(bundle, { ...request, operations: [goal] });
   const base = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
   const strata = strataFor(rules);
   const decision = containsFact(closure(rules, strata, base, request), goal);

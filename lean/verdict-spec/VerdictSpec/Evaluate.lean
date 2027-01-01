@@ -58,7 +58,7 @@ def requestFacts (bundle : SemanticBundle) (request : BundleRequest) : List Fact
 
 def evalRequest (bundle : SemanticBundle) (request : BundleRequest) :
     Except String (List (String × OperationResult)) := do
-  let facts ← evalCore bundle.rules.all (requestFacts bundle request) request.runtimeBindings
+  let facts ← evalCore (reachableRules bundle.rules.all request) (requestFacts bundle request) request.runtimeBindings
   pure (request.operations.map fun (id, op) => (id, evalOperation facts op))
 
 def evalBundle (bundle : SemanticBundle) :

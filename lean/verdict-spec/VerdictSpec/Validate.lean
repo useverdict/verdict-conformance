@@ -29,10 +29,10 @@ private def checkTerm (decls : Declarations) : RuleTerm → Except String (Optio
     requireValid (typeName.elim true (declaredTypes decls).contains) "Invalid wildcard type"
     pure typeName
 
-private def checkAtom (decls : Declarations) (predicate : String) (terms : List RuleTerm) :
+private def checkAtom (general : Bool) (decls : Declarations) (predicate : String) (terms : List RuleTerm) :
     Except String Unit := do
   let actual ← terms.mapM (checkTerm decls)
-  if (predicate == "allow" || predicate == "deny") && (declarationsLookup decls predicate).isNone then
+  if !general && (predicate == "allow" || predicate == "deny") && (declarationsLookup decls predicate).isNone then
     match actual with
     | [some actor, some "string", some resource] =>
       requireValid (decls.entities.contains actor && decls.entities.contains resource)
@@ -45,8 +45,8 @@ private def checkAtom (decls : Declarations) (predicate : String) (terms : List 
       "Invalid predicate argument types"
 
 mutual
-  private def checkCondition (decls : Declarations) : ConditionAst → Except String Unit
-    | .atom p terms | .not p terms => checkAtom decls p terms
+  private def checkCondition (general : Bool) (decls : Declarations) : ConditionAst → Except String Unit
+    | .atom p terms | .not p terms => checkAtom general decls p terms
     | .cmp op l r => do
       let left ← checkTerm decls l
       let right ← checkTerm decls r
@@ -54,13 +54,13 @@ mutual
       match op with
       | .eq | .neq => pure ()
       | _ => requireValid (["int", "timestamptz", "string"].contains (left.getD "")) "Invalid ordering comparison type"
-    | .and items | .or items => checkConditions decls items
+    | .and items | .or items => checkConditions general decls items
 
-  private def checkConditions (decls : Declarations) : List ConditionAst → Except String Unit
+  private def checkConditions (general : Bool) (decls : Declarations) : List ConditionAst → Except String Unit
     | [] => pure ()
     | c :: cs => do
-      checkCondition decls c
-      checkConditions decls cs
+      checkCondition general decls c
+      checkConditions general decls cs
 end
 
 mutual
@@ -72,12 +72,12 @@ mutual
     | c :: cs => allTerms c ++ allItemTerms cs
 end
 
-private def checkRule (decls : Declarations) (group : String) (rule : RuleAst) : Except String Unit := do
+private def checkRule (general : Bool) (decls : Declarations) (group : String) (rule : RuleAst) : Except String Unit := do
   requireValid (if group == "helpers" then
-      (declarationsLookup decls rule.predicate).any (·.kind == "derived")
+      (declarationsLookup decls rule.predicate).any (fun d => general || d.kind == "derived")
     else rule.predicate == group) "Invalid rule head predicate"
-  checkAtom decls rule.predicate rule.terms
-  if let some body := rule.body then checkCondition decls body
+  checkAtom general decls rule.predicate rule.terms
+  if let some body := rule.body then checkCondition general decls body
   let variables := (rule.terms ++ rule.body.elim [] allTerms).flatMap termVars
   requireValid (variables.all fun (name, typeName) =>
     variables.all fun (other, ty) => name != other || typeName == ty) "Conflicting variable type"
@@ -86,7 +86,7 @@ private def checkRule (decls : Declarations) (group : String) (rule : RuleAst) :
 private def checkFact (decls : Declarations) (context : Bool) (fact : Fact) : Except String Unit := do
   let some decl := declarationsLookup decls fact.predicate | throw "Unknown fact predicate"
   requireValid (decl.kind == "fact" && (!context || decl.acceptContext)) "Invalid fact predicate"
-  checkAtom decls fact.predicate (fact.terms.map .const)
+  checkAtom false decls fact.predicate (fact.terms.map .const)
 
 mutual
   private def checkWhere (columns : List String) : WhereAst → Except String Unit
@@ -138,12 +138,25 @@ private def checkOperation (decls : Declarations) : Operation → Except String 
     requireValid (decls.entities.contains resourceType) "Invalid resource type"
   | _ => pure ()
 
-private def checkRequest (decls : Declarations) (request : BundleRequest) : Except String Unit := do
+def reachableRules (rules : List RuleAst) (request : BundleRequest) : List RuleAst :=
+  let roots := request.operations.flatMap fun (_, op) => match op with
+    | .query p _ => [p]
+    | .prove goal => [goal.predicate]
+    | _ => ["allow", "deny"]
+  let needed := (List.range rules.length).foldl (fun names _ =>
+    unique (names ++ (rules.filter (fun r => names.contains r.predicate)).flatMap
+      (fun r => (r.body.elim [] dependencies).map Prod.fst))) roots
+  rules.filter fun r => needed.contains r.predicate
+
+private def checkRequest (bundle : SemanticBundle) (request : BundleRequest) : Except String Unit := do
+  let decls := bundle.declarations
   let types := globalTypes decls
   for (name, value) in request.runtimeBindings do
     requireValid (types.lookup name == some value.typeName) "Invalid runtime binding"
-  for (name, _) in types do
-    requireValid ((request.runtimeBindings.lookup name).isSome) "Missing global binding"
+  for rule in reachableRules bundle.rules.all request do
+    for term in rule.terms ++ rule.body.elim [] allTerms do
+      if let .global name _ := term then
+        requireValid ((request.runtimeBindings.lookup name).isSome) "Missing global binding"
   for fact in request.contextFacts do checkFact decls true fact
   for (_, op) in request.operations do checkOperation decls op
 
@@ -153,6 +166,9 @@ def validateBundle (bundle : SemanticBundle) : Except String Unit := do
   let capabilities := ["core-deductive", "core-mapped-pg", "core-mapped-sqlite", "pg-stdsql",
     "aot-specialized", "aot-shared", "sql-inline", "correlated", "timestamptz", "int64-full"]
   requireValid (bundle.capabilities.all capabilities.contains) "Invalid capabilities"
+  let general := bundle.profile == "general"
+  requireValid (general || bundle.profile == "authorization") "Invalid profile"
+  requireValid (["fact_only", "stratified"].contains bundle.negation) "Invalid negation"
   let decls := bundle.declarations
   if bundle.level == "deductive" then
     requireValid (decls.tables.isEmpty && bundle.physicalTables.isEmpty) "Invalid deductive bundle"
@@ -160,18 +176,26 @@ def validateBundle (bundle : SemanticBundle) : Except String Unit := do
   requireValid (distinct (decls.predicates.map PredicateDecl.name) &&
     distinct (decls.globals.map GlobalDecl.name)) "Duplicate declaration"
   for decl in decls.predicates do
-    requireValid ((decl.name != "allow" && decl.name != "deny" || decl.argTypes.length != 3) &&
+    requireValid ((general || decl.name != "allow" && decl.name != "deny" || decl.argTypes.length != 3) &&
       ["fact", "derived"].contains decl.kind && decl.argTypes.all (declaredTypes decls).contains)
       "Invalid predicate declaration"
   for global in decls.globals do
     requireValid ((declaredTypes decls).contains global.typeName) "Invalid global declaration"
-  for rule in bundle.rules.helpers do checkRule decls "helpers" rule
-  for rule in bundle.rules.allows do checkRule decls "allow" rule
-  for rule in bundle.rules.denies do checkRule decls "deny" rule
+  for rule in bundle.rules.helpers do checkRule general decls "helpers" rule
+  for rule in bundle.rules.allows do checkRule general decls "allow" rule
+  for rule in bundle.rules.denies do checkRule general decls "deny" rule
+  if !general then
+    for rule in bundle.rules.all do
+      for (name, _) in rule.body.elim [] dependencies do
+        requireValid (!["allow", "deny", "authorize"].contains name) "Authorization terminal in rule body"
+  if !general && bundle.negation == "fact_only" then
+    for rule in bundle.rules.all do
+      for (name, negative) in rule.body.elim [] dependencies do
+        requireValid (!negative || !bundle.rules.all.any (·.predicate == name)) "Expected fact-only negation"
   let _ ← sourceStrata bundle.rules.all
   for fact in bundle.groundFacts do checkFact decls false fact
   requireValid (distinct (bundle.physicalTables.map PhysicalTable.tableName)) "Duplicate table name"
   for mapping in decls.tables do checkMapping decls bundle.physicalTables mapping
-  for request in bundle.requests do checkRequest decls request
+  for request in bundle.requests do checkRequest bundle request
 
 end VerdictSpec

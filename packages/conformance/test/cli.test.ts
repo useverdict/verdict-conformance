@@ -6,12 +6,14 @@ import { expect, test } from "vitest";
 
 const cli = resolve(import.meta.dirname, "../dist/cli.js");
 
-test("portable CLI advertises all seven campaigns", () => {
+test("portable CLI advertises all nine campaigns", () => {
   const help = execFileSync(process.execPath, [cli, "--help"], {
     encoding: "utf8",
     env: { ...process.env, PATH: "" },
   });
   for (const command of [
+    "frontend",
+    "scripts",
     "level1",
     "level2",
     "negative",
