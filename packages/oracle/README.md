@@ -88,3 +88,9 @@ On validation or protocol errors, the worker emits `{"id":"req-1","ok":false,"er
 ## License
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Data invariants
+
+Set `SemanticBundle.dataInvariants` to the validated declarations from the policy. An omitted list means no invariants. Use `holdsDataInvariants(bundle, request)` to check the request's projected facts and context. An invariant is inactive when any referenced context predicate has no request facts.
+
+`verifyGuardedResults(bundle, results)` checks exact results on satisfying requests and result shapes and types on stale data. The stdio worker emits `proof` results for `prove`. Use `verifyProofWitness` to replay their steps. Each `assumedBy` ID must identify an active declaration with matching metadata in `assumptions`. Omit `assumptions` when there are no citations.

@@ -6,12 +6,13 @@ import { expect, test } from "vitest";
 
 const cli = resolve(import.meta.dirname, "../dist/cli.js");
 
-test("portable CLI advertises all nine campaigns", () => {
+test("portable CLI advertises all ten campaigns", () => {
   const help = execFileSync(process.execPath, [cli, "--help"], {
     encoding: "utf8",
     env: { ...process.env, PATH: "" },
   });
   for (const command of [
+    "invariants",
     "frontend",
     "scripts",
     "level1",
@@ -351,3 +352,27 @@ test.each(["blood", "blood-strict"])(
     expect(result.stderr).toContain("missing-cli.json");
   },
 );
+
+test("invariants selects SQLite and includes proofs by default", () => {
+  const oracle = resolve(import.meta.dirname, "../../oracle/dist/cli.js");
+  const report = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        cli,
+        "invariants",
+        "--worker",
+        process.execPath + " " + oracle + " --stdio",
+        "--level",
+        "2",
+        "--dialect",
+        "sqlite",
+        "--seeds",
+        "0",
+        "--json",
+      ],
+      { encoding: "utf8" },
+    ),
+  );
+  expect(report).toMatchObject({ cases: 5, passed: 5, fatal: false });
+});

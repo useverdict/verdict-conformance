@@ -1,6 +1,7 @@
 import { branches, ready } from "./conditions.js";
 import {
   canonicalizeGroundValue,
+  formatUtcTimestamptz,
   compareGroundValues,
   compareTuples,
   matchesComparison,
@@ -8,8 +9,17 @@ import {
   valueType,
 } from "./canonical.js";
 import { projectTables } from "./mapping.js";
-import { reachableRules, validateSemanticBundle, strataFor, validateValue } from "./validate.js";
+import {
+  synthesizesAuthorize,
+  reachableRules,
+  validateSemanticBundle,
+  strataFor,
+  validateValue,
+} from "./validate.js";
 import type {
+  DataInvariantAst,
+  ProofStep,
+  ProofAssumption,
   BundleOperation,
   BundleRequest,
   GroundFact,
@@ -104,6 +114,7 @@ function* solveAnd(
   env: Env,
   relations: Relations,
   globals: Bindings,
+  negativeFacts = relations,
 ): Generator<Env> {
   if (!items.length) {
     yield env;
@@ -115,12 +126,20 @@ function* solveAnd(
   );
   if (index < 0) throw new Error("Unsafe conjunction");
   const remaining = items.filter((_, i) => i !== index);
-  for (const next of solve(items[index]!, env, relations, globals))
-    yield* solveAnd(remaining, next, relations, globals);
+  const item = items[index]!;
+  for (const next of solve(item, env, item.kind === "not" ? negativeFacts : relations, globals))
+    yield* solveAnd(remaining, next, relations, globals, negativeFacts);
 }
 
 /** Evaluate each request against its own finite, stratified relation closure. */
 export function evaluateBundle(bundle: SemanticBundle): RequestResult[] {
+  return evaluate(bundle, false);
+}
+/** Return replayable proof certificates for the stdio worker. */
+export function evaluateWithProofs(bundle: SemanticBundle): RequestResult[] {
+  return evaluate(bundle, true);
+}
+function evaluate(bundle: SemanticBundle, certificates: boolean): RequestResult[] {
   validateSemanticBundle(bundle);
 
   const base = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
@@ -131,7 +150,10 @@ export function evaluateBundle(bundle: SemanticBundle): RequestResult[] {
       id: request.id,
       operations: request.operations.map((operation) => ({
         id: operation.id,
-        result: evaluateOperation(operation, relations),
+        result:
+          operation.kind === "prove" && certificates
+            ? certificate(bundle, request, operation, relations)
+            : evaluateOperation(operation, relations, synthesizesAuthorize(bundle)),
       })),
     };
   });
@@ -143,11 +165,13 @@ function closure(
   base: GroundFact[],
   request: BundleRequest,
   positiveOnly = false,
+  steps?: GroundFact[],
 ): Relations {
   const relations: Relations = new Map();
   const insert = (predicate: string, tuple: GroundValue[]) => {
     const tuples = relations.get(predicate) ?? [];
     if (tuples.some((existing) => compareTuples(existing, tuple) === 0)) return false;
+    steps?.push({ predicate, terms: tuple });
     tuples.push(tuple.map(canonicalizeGroundValue));
     relations.set(predicate, tuples);
     return true;
@@ -185,7 +209,202 @@ function containsFact(relations: Relations, fact: GroundFact): boolean {
   );
 }
 
-/** Check a bound query against the full decision and replay positive steps in certificate order. */
+function decision(relations: Relations, goal: GroundFact, authorization: boolean) {
+  if (authorization && goal.predicate === "authorize")
+    return (
+      containsFact(relations, { predicate: "allow", terms: goal.terms }) &&
+      !containsFact(relations, { predicate: "deny", terms: goal.terms })
+    );
+  return containsFact(relations, goal);
+}
+function baseFacts(bundle: SemanticBundle) {
+  return bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
+}
+function certificate(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  goal: ProveOperation,
+  full: Relations,
+): ProofWitness {
+  const auth = synthesizesAuthorize(bundle);
+  const value = decision(full, goal, auth);
+  const steps: GroundFact[] = [];
+  if (value) {
+    const rules = reachableRules(bundle, { ...request, operations: [goal] });
+    const positive = closure(rules, strataFor(rules), baseFacts(bundle), request, true, steps);
+    if (!decision(positive, goal, auth)) steps.length = 0;
+    else if (auth && goal.predicate === "authorize")
+      steps.push({ predicate: "authorize", terms: goal.terms });
+  }
+  return { kind: "proof", value, steps };
+}
+
+function invariantLeaves(inv: DataInvariantAst) {
+  return [...inv.conclusion, ...branches(inv.premise).flat()];
+}
+/** Context activation depends on this request's explicit facts, even for mapped predicates. */
+export function invariantActive(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  inv: DataInvariantAst,
+) {
+  return invariantLeaves(inv).every(
+    (c) =>
+      !("predicate" in c) ||
+      !bundle.declarations.predicates.some((d) => d.name === c.predicate && d.acceptContext) ||
+      request.contextFacts.some((f) => f.predicate === c.predicate),
+  );
+}
+function holds(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  inv: DataInvariantAst,
+  relations: Relations,
+) {
+  if (!invariantActive(bundle, request, inv)) return true;
+  const conclusion = branches({ kind: "and", items: inv.conclusion })[0]!;
+  for (const branch of branches(inv.premise)) {
+    for (const env of solveAnd(branch, new Map(), relations, {})) {
+      if (solveAnd(conclusion, env, relations, {}).next().done !== inv.negated) return false;
+    }
+  }
+  return true;
+}
+/** Evaluate a validated invariant against the projected base and request context. */
+export function holdsDataInvariant(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  inv: DataInvariantAst,
+) {
+  return holds(bundle, request, inv, closure([], new Map(), baseFacts(bundle), request));
+}
+/** Share the base projection across all invariants in one request. */
+export function holdsDataInvariants(bundle: SemanticBundle, request: BundleRequest) {
+  const relations = closure([], new Map(), baseFacts(bundle), request);
+  return (bundle.dataInvariants ?? []).every((inv) => holds(bundle, request, inv, relations));
+}
+
+function entails(
+  inv: DataInvariantAst,
+  step: ProofStep,
+  known: Relations,
+  initial: Relations,
+  bundle: SemanticBundle,
+  request: BundleRequest,
+) {
+  const head = inv.conclusion[0];
+  if (inv.negated || !head || !inv.premise) return false;
+  if (head.kind === "atom") {
+    const env = match(head.terms, step.terms, new Map(), {});
+    return (
+      head.predicate === step.predicate &&
+      !!env &&
+      branches(inv.premise).some((branch) => !solveAnd(branch, env, known, {}, initial).next().done)
+    );
+  }
+  if (
+    head.kind !== "cmp" ||
+    head.op !== "eq" ||
+    step.terms.length !== 1 ||
+    !bundle.declarations.predicates.some((d) => d.name === step.predicate && d.acceptContext) ||
+    !request.contextFacts.some((f) => f.predicate === step.predicate)
+  )
+    return false;
+  return branches(inv.premise).some((branch) =>
+    branch.some((item, i) => {
+      if (item.kind !== "atom" || item.predicate !== step.predicate || item.terms.length !== 1)
+        return false;
+      return [
+        [head.left, head.right],
+        [head.right, head.left],
+      ].some(([member, other]) => {
+        if (
+          member?.kind !== "var" ||
+          item.terms[0]?.kind !== "var" ||
+          member.name !== item.terms[0].name ||
+          !other
+        )
+          return false;
+        const rest = branch.filter((_, j) => i !== j);
+        const env = match([other], step.terms, new Map(), {});
+        if (!env) return false;
+        // The elided member must come from the context, never from the proposed step.
+        return request.contextFacts.some((f) => {
+          if (f.predicate !== step.predicate) return false;
+          const binding = match([member], f.terms, env, {});
+          return !!binding && !solveAnd(rest, binding, known, {}, initial).next().done;
+        });
+      });
+    }),
+  );
+}
+function typedFact(bundle: SemanticBundle, step: ProofStep) {
+  if (
+    !step ||
+    typeof step.predicate !== "string" ||
+    !Array.isArray(step.terms) ||
+    (step.assumedBy !== undefined && typeof step.assumedBy !== "string")
+  )
+    return false;
+  step.terms.forEach(validateValue);
+  const name = step.relation ?? step.predicate;
+  const decl = bundle.declarations.predicates.find((d) => d.name === name);
+  if (decl)
+    return (
+      decl.argTypes.length === step.terms.length &&
+      decl.argTypes.every((t, i) => valueType(step.terms[i]!) === t)
+    );
+  return (
+    bundle.profile !== "general" &&
+    ["allow", "deny", "authorize"].includes(name) &&
+    step.terms.length === 3 &&
+    step.terms[1]?.kind === "string" &&
+    [step.terms[0], step.terms[2]].every(
+      (t) => t?.kind === "identity" && bundle.declarations.entities.includes(t.entityType),
+    )
+  );
+}
+function citations(bundle: SemanticBundle, request: BundleRequest, w: ProofWitness) {
+  if (
+    w.kind !== "proof" ||
+    typeof w.value !== "boolean" ||
+    !Array.isArray(w.steps) ||
+    (w.assumptions !== undefined && (!Array.isArray(w.assumptions) || !w.assumptions.length)) ||
+    (!w.value && (w.steps.length || w.assumptions !== undefined))
+  )
+    return;
+  const cited = new Map<string, DataInvariantAst>();
+  for (const entry of w.assumptions ?? []) {
+    const inv = bundle.dataInvariants?.find((i) => i.id === entry.id);
+    if (
+      !inv ||
+      cited.has(entry.id) ||
+      !invariantActive(bundle, request, inv) ||
+      Object.keys(entry).some((k) => !["id", "label", "rule", "rationale"].includes(k)) ||
+      (["id", "label", "rule", "rationale"] as (keyof ProofAssumption)[]).some(
+        (k) => entry[k] !== inv[k],
+      )
+    )
+      return;
+    cited.set(entry.id, inv);
+  }
+  const seen: Relations = new Map();
+  for (const step of w.steps) {
+    if (
+      !typedFact(bundle, step) ||
+      (step.assumedBy !== undefined &&
+        (!cited.has(step.assumedBy) ||
+          (step.relation !== undefined && step.relation !== step.predicate))) ||
+      (cited.size && containsFact(seen, step))
+    )
+      return;
+    const name = step.relation ?? step.predicate;
+    seen.set(name, [...(seen.get(name) ?? []), step.terms]);
+  }
+  return cited;
+}
+
+/** Replay each citation and positive rule in order against the request's decision. */
 export function verifyProofWitness(
   bundle: SemanticBundle,
   request: BundleRequest,
@@ -193,53 +412,62 @@ export function verifyProofWitness(
   witness: ProofWitness,
 ): boolean {
   validateSemanticBundle({ ...bundle, requests: [{ ...request, operations: [goal] }] });
-  if (witness.kind !== "proof" || !Array.isArray(witness.steps)) return false;
-  const rules = reachableRules(bundle, { ...request, operations: [goal] });
-  const base = bundle.level === "deductive" ? bundle.groundFacts : projectTables(bundle);
-  const strata = strataFor(rules);
-  const decision = containsFact(closure(rules, strata, base, request), goal);
-  if (witness.value !== decision) return false;
-  if (!decision) return witness.steps.length === 0;
-  if (!witness.steps.length)
-    return !containsFact(closure(rules, strata, base, request, true), goal);
-
-  const known: Relations = new Map();
-  const initial = [...base, ...request.contextFacts];
-  for (const step of witness.steps) {
-    if (!step || typeof step.predicate !== "string" || !Array.isArray(step.terms)) return false;
-    try {
-      step.terms.forEach(validateValue);
+  try {
+    const cited = citations(bundle, request, witness);
+    if (!cited) return false;
+    const rules = reachableRules(bundle, { ...request, operations: [goal] });
+    const base = baseFacts(bundle),
+      strata = strataFor(rules),
+      auth = synthesizesAuthorize(bundle);
+    const full = closure(rules, strata, base, request);
+    if (witness.value !== decision(full, goal, auth)) return false;
+    if (!witness.value) return true;
+    if (!witness.steps.length)
+      return cited.size > 0 || !decision(closure(rules, strata, base, request, true), goal, auth);
+    const known: Relations = new Map();
+    const initial = closure([], new Map(), base, request);
+    for (const step of witness.steps) {
       const relation = step.relation ?? step.predicate;
       const grounded =
-        initial.some(
-          (fact) =>
-            (fact.relation ?? fact.predicate) === relation &&
-            compareTuples(fact.terms, step.terms) === 0,
-        ) ||
-        rules.some(
-          (rule) =>
-            rule.head.predicate === relation &&
-            branches(rule.body).some((branch) => {
-              if (!branch.every((item) => item.kind === "atom")) return false;
-              const env = match(rule.head.terms, step.terms, new Map(), request.runtimeBindings);
-              return (
-                env !== undefined &&
-                !solveAnd(branch, env, known, request.runtimeBindings).next().done
-              );
-            }),
-        );
+        step.assumedBy !== undefined
+          ? entails(cited.get(step.assumedBy)!, step, known, initial, bundle, request)
+          : containsFact(initial, step) ||
+            (auth &&
+              relation === "authorize" &&
+              containsFact(known, { predicate: "allow", terms: step.terms }) &&
+              !containsFact(full, { predicate: "deny", terms: step.terms })) ||
+            rules.some(
+              (rule) =>
+                rule.head.predicate === relation &&
+                branches(rule.body).some((branch) => {
+                  if (branch.some((item) => item.kind === "not")) return false;
+                  const env = match(
+                    rule.head.terms,
+                    step.terms,
+                    new Map(),
+                    request.runtimeBindings,
+                  );
+                  return (
+                    !!env && !solveAnd(branch, env, known, request.runtimeBindings).next().done
+                  );
+                }),
+            );
       if (!grounded) return false;
       known.set(relation, [...(known.get(relation) ?? []), step.terms]);
-    } catch {
-      return false;
     }
+    return containsFact(known, goal);
+  } catch {
+    return false;
   }
-  return containsFact(known, goal);
 }
 
-function evaluateOperation(operation: BundleOperation, relations: Relations): OperationResult {
+function evaluateOperation(
+  operation: BundleOperation,
+  relations: Relations,
+  authorization = true,
+): OperationResult {
   if (operation.kind === "prove")
-    return { kind: "boolean", value: containsFact(relations, operation) };
+    return { kind: "boolean", value: decision(relations, operation, authorization) };
   if (operation.kind === "query") {
     const tuples: GroundValue[][] = [];
     for (const tuple of relations.get(operation.relation ?? operation.predicate) ?? []) {
@@ -309,4 +537,121 @@ function evaluateOperation(operation: BundleOperation, relations: Relations): Op
       (tuple) => tuple[0]!,
     ),
   };
+}
+
+function shaped(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  op: BundleOperation,
+  result: OperationResult,
+) {
+  const typed = (v: GroundValue, types: string[]) => {
+    validateValue(v);
+    return (
+      types.includes(valueType(v)) &&
+      (v.kind !== "timestamptz" || formatUtcTimestamptz(v.epochMicros) === v.iso)
+    );
+  };
+  const ordered = (tuples: GroundValue[][]) =>
+    tuples.every((t, i) => i === 0 || compareTuples(tuples[i - 1]!, t) < 0);
+  if (op.kind === "prove")
+    return (
+      result.kind === "proof" &&
+      !!citations(bundle, request, result) &&
+      (!result.steps.length ||
+        result.steps.some(
+          (s) =>
+            (s.relation ?? s.predicate) === (op.relation ?? op.predicate) &&
+            compareTuples(s.terms, op.terms) === 0,
+        ))
+    );
+  if (op.kind === "authorize")
+    return result.kind === "boolean" && typeof result.value === "boolean";
+  if (op.kind === "query" || (op.kind === "sql.exists" && op.pairs)) {
+    if (result.kind !== "tuples" || !Array.isArray(result.tuples)) return false;
+    if (op.kind === "query") {
+      const decl = bundle.declarations.predicates.find(
+        (d) => d.name === (op.relation ?? op.predicate),
+      )!;
+      const types = new Map<string, string>();
+      op.args.forEach((arg, i) => {
+        if ("free" in arg && !types.has(arg.free)) types.set(arg.free, decl.argTypes[i]!);
+      });
+      const columns = [...types.values()];
+      return (
+        result.tuples.every(
+          (t) =>
+            Array.isArray(t) &&
+            t.length === columns.length &&
+            t.every((v, i) => typed(v, [columns[i]!])),
+        ) && ordered(result.tuples)
+      );
+    }
+    return (
+      result.tuples.every(
+        (t) =>
+          Array.isArray(t) &&
+          t.length === 2 + (op.fragments?.length ?? 1) &&
+          op.pairs!.some((pair) => pair.every((v, i) => typed(t[i]!, [valueType(v)]))) &&
+          t.slice(2).every((v) => typed(v, ["bool"])),
+      ) && ordered(result.tuples)
+    );
+  }
+  if (result.kind !== "values" || !Array.isArray(result.values)) return false;
+  const types =
+    "resourceType" in op
+      ? [op.resourceType]
+      : (op.kind === "filter" ? op.candidates : op.candidateDomain).map(valueType);
+  return (
+    result.values.every((v) => typed(v, types)) &&
+    (op.kind === "filter" || ordered(result.values.map((v) => [v])))
+  );
+}
+
+/** Require exact decisions on satisfying requests and typed wire results on stale data. */
+export function guardedConformsRequest(
+  bundle: SemanticBundle,
+  request: BundleRequest,
+  actual: RequestResult,
+): boolean {
+  try {
+    const expected = evaluateBundle({ ...bundle, requests: [request] })[0]!;
+    const exact = holdsDataInvariants(bundle, request);
+    return (
+      actual.id === request.id &&
+      actual.operations.length === request.operations.length &&
+      request.operations.every((op, i) => {
+        const entry = actual.operations[i]!;
+        if (entry.id !== op.id) return false;
+        const result = entry.result;
+        if (op.kind === "prove" && result.kind === "boolean")
+          return result.value === (expected.operations[i]!.result as { value: boolean }).value;
+        if (!shaped(bundle, request, op, result)) return false;
+        if (!exact) return true;
+        if (op.kind === "prove")
+          return result.kind === "proof" && verifyProofWitness(bundle, request, op, result);
+        const ref = expected.operations[i]!.result;
+        if (result.kind === "boolean" && ref.kind === "boolean") return result.value === ref.value;
+        if (result.kind === "values" && ref.kind === "values")
+          return compareTuples(result.values, ref.values) === 0;
+        return (
+          result.kind === "tuples" &&
+          ref.kind === "tuples" &&
+          result.tuples.length === ref.tuples.length &&
+          result.tuples.every((t, j) => compareTuples(t, ref.tuples[j]!) === 0)
+        );
+      })
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Check the complete ordered response, including request and operation identities. */
+export function verifyGuardedResults(bundle: SemanticBundle, actual: RequestResult[]) {
+  return (
+    Array.isArray(actual) &&
+    actual.length === bundle.requests.length &&
+    bundle.requests.every((r, i) => guardedConformsRequest(bundle, r, actual[i]!))
+  );
 }

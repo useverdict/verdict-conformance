@@ -1,3 +1,4 @@
+import VerdictSpec.Invariant
 import VerdictSpec.Validate
 import VerdictSpec.Mapping
 
@@ -49,17 +50,13 @@ def evalOperation (facts : List Fact) : Operation → OperationResult
     .tuples (canonicalTuples (facts.filterMap fun fact =>
       if fact.predicate == predicate then queryProjection args fact.terms [] else none))
 
-def requestFacts (bundle : SemanticBundle) (request : BundleRequest) : List Fact :=
-  let context := request.contextFacts.filter fun fact =>
-    bundle.declarations.predicates.any fun decl => decl.name == fact.predicate && decl.acceptContext
-  if bundle.level == "physical-sql" then
-    projectTables bundle.declarations.entities bundle.declarations.tables bundle.physicalTables context
-  else unique (bundle.groundFacts ++ context)
-
 def evalRequest (bundle : SemanticBundle) (request : BundleRequest) :
     Except String (List (String × OperationResult)) := do
-  let facts ← evalCore (reachableRules bundle.rules.all request) (requestFacts bundle request) request.runtimeBindings
-  pure (request.operations.map fun (id, op) => (id, evalOperation facts op))
+  let facts ← evalCore (reachableRules bundle request) (requestFacts bundle request) request.runtimeBindings
+  pure (request.operations.map fun (id, op) =>
+    match op with
+    | .prove goal => (id, .boolean (proofDecision bundle facts goal))
+    | _ => (id, evalOperation facts op))
 
 def evalBundle (bundle : SemanticBundle) :
     Except String RequestResults := do
@@ -67,5 +64,60 @@ def evalBundle (bundle : SemanticBundle) :
   bundle.requests.mapM fun request => do
     let results ← evalRequest bundle request
     pure (request.id, results)
+
+
+def queryTypes (args : List QueryArg) (types : List String) : List String :=
+  let columns := (args.zip types).filterMap fun (arg, ty) =>
+    match arg with
+    | .free name _ => some (name, ty)
+    | _ => none
+  (unique (columns.map Prod.fst)).filterMap columns.lookup
+
+def typedResult (bundle : SemanticBundle) (request : BundleRequest)
+    (op : Operation) (actual : OperationResult) : Bool :=
+  match op, actual with
+  | .authorize .., .boolean _ => true
+  | .prove goal, .proof w => witnessShape bundle request goal w
+  | .enumerate _ _ ty, .values vs | .sqlEnumerate _ _ ty _, .values vs =>
+    canonicalValues vs == vs && vs.all (·.typeName == ty)
+  | .filter _ _ domain, .values vs => vs.all fun v => domain.any (·.typeName == v.typeName)
+  | .sqlExists _ _ _ domain, .values vs =>
+    canonicalValues vs == vs && vs.all fun v => domain.any (·.typeName == v.typeName)
+  | .query p args, .tuples ts =>
+    canonicalTuples ts == ts && bundle.declarations.predicates.any fun d =>
+      d.name == p && ts.all (fun t => t.map GroundValue.typeName == queryTypes args d.argTypes)
+  | .pairedExists pairs actions, .tuples ts =>
+    canonicalTuples ts == ts && ts.all fun t => pairs.any fun (a,r) =>
+      t.map GroundValue.typeName == [a.typeName,r.typeName] ++ List.replicate actions.length "bool"
+  | _, _ => false
+
+def exactOperation (bundle : SemanticBundle) (request : BundleRequest)
+    (op : Operation) (expected actual : OperationResult) : Bool :=
+  expected == actual || match op, expected, actual with
+    | .prove goal, .boolean value, .proof w =>
+      w.value == value && verifyAssumedProofWitness bundle request goal w
+    | _, _, _ => false
+
+def guardedConformsOperation (bundle : SemanticBundle) (request : BundleRequest)
+    (op : Operation) (expected actual : OperationResult) : Bool :=
+  if holdsAllInvariants bundle request then exactOperation bundle request op expected actual
+  else expected == actual || typedResult bundle request op actual
+
+def compareOperations (check : Operation → OperationResult → OperationResult → Bool) :
+    List (String × Operation) → List (String × OperationResult) → List (String × OperationResult) → Bool
+  | [], [], [] => true
+  | (id,op)::ops, (refId,expected)::refs, (actualId,actual)::results =>
+    id == actualId && id == refId && check op expected actual && compareOperations check ops refs results
+  | _, _, _ => false
+
+def guardedConformsRequest (bundle : SemanticBundle) (request : BundleRequest)
+    (actual : List (String × OperationResult)) : Bool :=
+  match evalRequest bundle request with
+  | .error _ => false
+  | .ok expected => compareOperations (guardedConformsOperation bundle request) request.operations expected actual
+
+def guardedConformsBundle (bundle : SemanticBundle) (actual : RequestResults) : Bool :=
+  bundle.requests.length == actual.length && (bundle.requests.zip actual).all fun (request, id, ops) =>
+    request.id == id && guardedConformsRequest bundle request ops
 
 end VerdictSpec

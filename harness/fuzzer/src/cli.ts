@@ -50,6 +50,7 @@ function parseArgs(argv: string[]): CliConfig {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    if (i === 0 && arg === "--") continue;
     if (arg === "--manifest" && argv[i + 1]) manifest = argv[++i];
     else if (arg === "--baseline" && argv[i + 1]) baseline = argv[++i];
     else if (arg === "--replay-baseline") replayBaseline = true;

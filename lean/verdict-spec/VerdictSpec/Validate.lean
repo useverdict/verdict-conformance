@@ -72,6 +72,33 @@ mutual
     | c :: cs => allTerms c ++ allItemTerms cs
 end
 
+private def checkInvariant (bundle : SemanticBundle) (inv : DataInvariantAst) : Except String Unit := do
+  let general := bundle.profile == "general"
+  let decls := bundle.declarations
+  requireValid (!inv.id.isEmpty && inv.label.elim (inv.id.startsWith "#assume_" &&
+    !(inv.id.drop 8).startsWith "0" && ((inv.id.drop 8).toNat?.getD 0 > 0)) (· == inv.id) && inv.rule.startsWith "assume " &&
+    inv.rationale.elim true (!·.isEmpty)) "Invalid invariant metadata"
+  requireValid (!inv.conclusion.isEmpty && (inv.negated || inv.conclusion.length == 1 && inv.premise.isSome) &&
+    inv.conclusion.all (fun c => match c with | .atom .. | .cmp .. => true | _ => false))
+    "Invalid invariant conclusion"
+  let body := ConditionAst.and (inv.conclusion ++ inv.premise.toList)
+  checkCondition general decls body
+  for (p, _) in dependencies body do
+    requireValid ((declarationsLookup decls p).any (·.kind == "fact") &&
+      !bundle.rules.all.any (·.predicate == p) && (general || !["allow","deny","authorize"].contains p))
+      "Invariant requires a pure base fact"
+  let terms := allTerms body
+  requireValid (terms.all fun t => match t with | .global .. => false | _ => true) "Global in invariant"
+  let vars := terms.flatMap termVars
+  requireValid (vars.all fun (name, ty) => vars.all fun (n, t) => name != n || ty == t)
+    "Conflicting variable type"
+  let required := inv.conclusion.flatMap leafTerms
+  let source := inv.premise.getD (.and inv.conclusion)
+  requireValid ((branches source).all fun branch =>
+    let bound := boundAfter branch branch.length
+    branch.all (ready bound) && ((required ++ branch.flatMap leafTerms).flatMap termVars).all bound.contains)
+    "Unsafe invariant"
+
 private def checkRule (general : Bool) (decls : Declarations) (group : String) (rule : RuleAst) : Except String Unit := do
   requireValid (if group == "helpers" then
       (declarationsLookup decls rule.predicate).any (fun d => general || d.kind == "derived")
@@ -138,10 +165,14 @@ private def checkOperation (decls : Declarations) : Operation → Except String 
     requireValid (decls.entities.contains resourceType) "Invalid resource type"
   | _ => pure ()
 
-def reachableRules (rules : List RuleAst) (request : BundleRequest) : List RuleAst :=
+def synthesizesAuthorize (bundle : SemanticBundle) : Bool :=
+  bundle.profile != "general" && (declarationsLookup bundle.declarations "authorize").isNone
+
+def reachableRules (bundle : SemanticBundle) (request : BundleRequest) : List RuleAst :=
+  let rules := bundle.rules.all
   let roots := request.operations.flatMap fun (_, op) => match op with
     | .query p _ => [p]
-    | .prove goal => [goal.predicate]
+    | .prove goal => if goal.predicate == "authorize" && synthesizesAuthorize bundle then ["allow","deny"] else [goal.predicate]
     | _ => ["allow", "deny"]
   let needed := (List.range rules.length).foldl (fun names _ =>
     unique (names ++ (rules.filter (fun r => names.contains r.predicate)).flatMap
@@ -153,12 +184,19 @@ private def checkRequest (bundle : SemanticBundle) (request : BundleRequest) : E
   let types := globalTypes decls
   for (name, value) in request.runtimeBindings do
     requireValid (types.lookup name == some value.typeName) "Invalid runtime binding"
-  for rule in reachableRules bundle.rules.all request do
+  for rule in reachableRules bundle request do
     for term in rule.terms ++ rule.body.elim [] allTerms do
       if let .global name _ := term then
         requireValid ((request.runtimeBindings.lookup name).isSome) "Missing global binding"
   for fact in request.contextFacts do checkFact decls true fact
-  for (_, op) in request.operations do checkOperation decls op
+  for (_, op) in request.operations do
+    match op with
+    | .prove goal =>
+      if bundle.profile != "general" && goal.predicate == "authorize" &&
+          (declarationsLookup decls goal.predicate).isNone then
+        checkAtom false decls "allow" (goal.terms.map .const)
+      else checkOperation decls op
+    | _ => checkOperation decls op
 
 def validateBundle (bundle : SemanticBundle) : Except String Unit := do
   requireValid (bundle.version == 1 && ["deductive", "physical-sql"].contains bundle.level)
@@ -184,6 +222,8 @@ def validateBundle (bundle : SemanticBundle) : Except String Unit := do
   for rule in bundle.rules.helpers do checkRule general decls "helpers" rule
   for rule in bundle.rules.allows do checkRule general decls "allow" rule
   for rule in bundle.rules.denies do checkRule general decls "deny" rule
+  requireValid (distinct (bundle.dataInvariants.map DataInvariantAst.id)) "Duplicate invariant"
+  for inv in bundle.dataInvariants do checkInvariant bundle inv
   if !general then
     for rule in bundle.rules.all do
       for (name, _) in rule.body.elim [] dependencies do

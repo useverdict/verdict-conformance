@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runInvariants } from "./invariants.js";
 import { runFrontend } from "./frontend.js";
 import { runScripts } from "./scripts.js";
 import type { CampaignOptions } from "./campaign.js";
@@ -10,7 +11,9 @@ import { runNegativeCampaign } from "./negative.js";
 import { runReproducers } from "./reproducers.js";
 import type { WorkerCommand } from "./worker.js";
 
-const help = `Usage: verdict-conformance <frontend|scripts|level1|level2|negative|reproducers|scenarios|fanout|prove-fanout> [flags]
+const help = `Usage: verdict-conformance <invariants|frontend|scripts|level1|level2|negative|reproducers|scenarios|fanout|prove-fanout> [flags]
+  invariants: --worker [name=]cmd (repeatable) --dialect pg|sqlite (default pg) --level 1|2 (default both)
+    --seeds N (default 50) --seed-prefix STR --include-prove (on by default) --strict --out-dir DIR --json
   frontend: --worker CMD --syntax-only-worker CMD --blood-wasm PATH --seeds N
   scripts: --worker CMD --allow-policy-swaps --allow-mutable-rules --seeds N --out-dir DIR
   level1, level2: --worker [name=]cmd (repeatable), --aot-worker [name=]cmd (repeatable)
@@ -99,6 +102,19 @@ async function main() {
   };
   if (values.dialect !== undefined && values.dialect !== "pg" && values.dialect !== "sqlite")
     throw new Error("Invalid dialect");
+  if (mode === "invariants") {
+    if (values.level !== undefined && !["1", "2"].includes(values.level))
+      throw Error("Invalid level");
+    const summary = await runInvariants({
+      ...common,
+      level: values.level === "1" ? 1 : values.level === "2" ? 2 : undefined,
+      dialect: values.dialect === "sqlite" ? "sqlite" : "pg",
+      includeProve: values["include-prove"] ?? true,
+    });
+    console.log(JSON.stringify(summary, null, values.json ? 0 : 2));
+    process.exitCode = summary.fatal ? 1 : 0;
+    return;
+  }
   if (mode === "frontend" || mode === "scripts") {
     if (common.seeds !== undefined && (!Number.isSafeInteger(common.seeds) || common.seeds < 0))
       throw Error("Invalid seeds");

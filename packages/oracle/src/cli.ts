@@ -2,7 +2,7 @@
 import { createInterface } from "node:readline";
 import { evaluateScript } from "./script.js";
 
-import { evaluateBundle } from "./evaluator.js";
+import { evaluateWithProofs } from "./evaluator.js";
 import type { WorkerRequest, ScriptWorkerRequest, WorkerResponse } from "./types.js";
 
 if (process.argv[2] !== "--stdio") {
@@ -22,7 +22,7 @@ if (process.argv[2] !== "--stdio") {
         requests:
           "scriptBundle" in request
             ? evaluateScript(request.scriptBundle!)
-            : evaluateBundle(request.bundle),
+            : evaluateWithProofs(request.bundle),
       };
     } catch (error) {
       response = {

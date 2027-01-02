@@ -79,6 +79,14 @@ export async function shrinkBundle(
   for (let pass = 0; pass < maxPasses; pass++) {
     const beforeFingerprint = sizeFingerprint(current);
 
+    if (current.dataInvariants) {
+      const renumber = (items: NonNullable<SemanticBundle["dataInvariants"]>) =>
+        items.map((inv, i) => (inv.label ? inv : { ...inv, id: "#assume_" + (i + 1) }));
+      const dataInvariants = await ddmin(current.dataInvariants, 0, async (items) =>
+        testCandidate({ ...current, dataInvariants: renumber(items) }),
+      );
+      current = { ...current, dataInvariants: renumber(dataInvariants) };
+    }
     // 1. Isolate failing request(s)
     const shrunkRequests = await ddmin(current.requests, 1, async (requests) =>
       testCandidate({ ...current, requests }),
@@ -281,6 +289,7 @@ function sizeFingerprint(bundle: SemanticBundle): string {
   );
   return JSON.stringify([
     bundle.requests.length,
+    bundle.dataInvariants?.length,
     ops,
     candidates,
     countRules(bundle),
@@ -382,6 +391,12 @@ function collectRuleRefs(
 
 function collectReferencedPredicates(bundle: SemanticBundle): Set<string> {
   const referenced = new Set<string>();
+  for (const inv of bundle.dataInvariants ?? [])
+    collectRuleRefs(
+      { kind: "and", items: [...inv.conclusion, ...(inv.premise ? [inv.premise] : [])] },
+      referenced,
+      new Set(),
+    );
   const dummyGlobals = new Set<string>();
   for (const rule of [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies]) {
     referenced.add(rule.head.predicate);
@@ -431,7 +446,7 @@ function pruneUnmappedUnusedFacts(bundle: SemanticBundle): SemanticBundle {
 }
 
 function pruneUnusedDeclarations(bundle: SemanticBundle): SemanticBundle {
-  const usedPreds = new Set<string>();
+  const usedPreds = collectReferencedPredicates(bundle);
   const usedGlobals = new Set<string>();
   const usedTables = new Set<string>(bundle.declarations.tables.map((t) => t.tableName));
 

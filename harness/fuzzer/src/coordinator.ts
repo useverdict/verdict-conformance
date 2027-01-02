@@ -4,6 +4,7 @@ import {
   BundleWorker as LeanSpecWorker,
   diffRequestResults,
   generateBundle,
+  generateInvariantCases,
   generateScriptBundle,
   campaignLevel2Bundle,
   shrinkBundle,
@@ -24,7 +25,13 @@ import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evaluateBundle, evaluateScript, scriptSnapshots } from "@useverdict/oracle";
+import {
+  evaluateBundle,
+  evaluateScript,
+  scriptSnapshots,
+  holdsDataInvariants,
+  validateSemanticBundle,
+} from "@useverdict/oracle";
 import type { RequestResult, SemanticBundle, ScriptBundle } from "@useverdict/oracle";
 import { evaluateBatchWithSouffleAsync, evaluateWithSouffle } from "verdict-conformance-souffle";
 
@@ -131,6 +138,7 @@ export async function runTriadCampaign(
     batches.push(tasks.slice(i, i + batchSize));
   }
 
+  checkInvariantParity(options.leanBin, seedPrefix);
   const leanPool = new LeanSpecPool(workerCount, options.leanBin);
   const discrepancies: TriadDiscrepancy[] = [];
   let nextBatchIndex = 0;
@@ -272,4 +280,41 @@ export function evaluateLeanSync(bundle: SemanticBundle): RequestResult[] {
   ) as WorkerResponse;
   if (!response.ok) throw new Error(response.error.message);
   return response.requests;
+}
+
+/** Compare both reference implementations on valid, stale and invalid invariant inputs. */
+export function checkInvariantParity(binary?: string, seedPrefix = "triad") {
+  const cases = generateInvariantCases({ seeds: 1, seedPrefix });
+  const invalid = structuredClone(cases[0]!);
+  invalid.dataInvariants![0]!.conclusion = [
+    { kind: "atom", predicate: "eligible", terms: [{ kind: "var", name: "x", typeName: "User" }] },
+  ];
+  cases.push(invalid);
+  const responses = execFileSync(resolveLeanSpecBinary(binary), ["--stdio"], {
+    input: cases.map((bundle, i) => JSON.stringify({ id: String(i), bundle })).join("\n") + "\n",
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  })
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as WorkerResponse & { holdsDataInvariants?: boolean[] });
+  if (responses.length !== cases.length) throw Error("Missing Lean invariant response");
+  for (const [i, bundle] of cases.entries()) {
+    const response = responses[i]!;
+    let valid = true;
+    try {
+      validateSemanticBundle(bundle);
+    } catch {
+      valid = false;
+    }
+    if (response.id !== String(i) || response.ok !== valid || valid !== (bundle !== invalid))
+      throw Error("Invariant validation mismatch " + bundle.seed);
+    if (!response.ok) continue;
+    const holds = bundle.requests.map((r) => holdsDataInvariants(bundle, r));
+    if (
+      JSON.stringify(holds) !== JSON.stringify(response.holdsDataInvariants) ||
+      diffRequestResults("Lean", response.requests, "oracle", evaluateBundle(bundle))
+    )
+      throw Error("Invariant evaluation mismatch " + bundle.seed);
+  }
 }

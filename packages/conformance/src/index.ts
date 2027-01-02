@@ -17,3 +17,4 @@ export * from "./prove-fanout.js";
 export * from "./scripts.js";
 export * from "./frontend.js";
 export * from "./blood-oracle.js";
+export * from "./invariants.js";
