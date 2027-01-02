@@ -93,18 +93,19 @@ This verification approach has caught real correctness bugs across both the Go a
 
 ## Repository layout
 
-| Path                                                          | Role                                                                                                                                                      |
-| :------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Language](spec/LANGUAGE.md) and [grammar](spec/verdict.ebnf) | Language semantics and EBNF syntax                                                                                                                        |
-| [`lean/verdict-spec/`](lean/verdict-spec/README.md)           | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                                                               |
-| [`packages/oracle/`](packages/oracle/README.md)               | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                                                           |
-| [`packages/conformance/`](packages/conformance/README.md)     | `@useverdict/conformance`: portable workload generator, bundled SQL scenarios, CST/EXPLAIN gates, delta-debugging shrinker, and `verdict-conformance` CLI |
-| `runners/souffle/`                                            | Independent 64-bit Soufflé Datalog translator and runner                                                                                                  |
-| `runners/go/`                                                 | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)                                          |
-| `runners/ts/`                                                 | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)                                                  |
-| `harness/fuzzer/`                                             | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs                                      |
-| [`reproducers/`](reproducers/README.md)                       | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                                                               |
-| [`docs/architecture.md`](docs/architecture.md)                | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking                                        |
+| Path                                                                             | Role                                                                                                                                                      |
+| :------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Language](spec/LANGUAGE.md) and [grammar](spec/verdict.ebnf)                    | Language semantics and EBNF syntax                                                                                                                        |
+| [Codegen config](spec/VERDICT_GEN.md) and [schema](spec/verdict.gen.schema.json) | Unified `verdict.gen.yaml` specification and JSON Schema for AOT SDK and inline SQL generation                                                            |
+| [`lean/verdict-spec/`](lean/verdict-spec/README.md)                              | Lean 4 specification, machine-checked proofs (zero `sorry`), and compiled executable oracle                                                               |
+| [`packages/oracle/`](packages/oracle/README.md)                                  | `@useverdict/oracle`: compact, dependency-free TypeScript reference evaluator and NDJSON worker                                                           |
+| [`packages/conformance/`](packages/conformance/README.md)                        | `@useverdict/conformance`: portable workload generator, bundled SQL scenarios, CST/EXPLAIN gates, delta-debugging shrinker, and `verdict-conformance` CLI |
+| `runners/souffle/`                                                               | Independent 64-bit Soufflé Datalog translator and runner                                                                                                  |
+| `runners/go/`                                                                    | Persistent Go conformance worker (`pgx`, `database/sql`, `verdict-gen` AOT, `sqlgen.InlineSQL`, negative checks)                                          |
+| `runners/ts/`                                                                    | Persistent TypeScript conformance worker (`@useverdict/postgres`, `@useverdict/sqlite`, negative checks)                                                  |
+| `harness/fuzzer/`                                                                | Repository coordinator for three-oracle Triad campaigns and direct Lean 4 audits of published Go and TypeScript SDKs                                      |
+| [`reproducers/`](reproducers/README.md)                                          | Minimized regression fixtures, campaign scorecards, and root-cause analyses                                                                               |
+| [`docs/architecture.md`](docs/architecture.md)                                   | Technical reference for the three-loop topology, workload schema, wire contracts, capability gating, and shrinking                                        |
 
 ## Running verification locally
 

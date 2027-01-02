@@ -1,0 +1,419 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/useverdict/verdict-conformance/main/spec/verdict.gen.schema.json",
+  "title": "Verdict Code Generation Configuration (verdict.gen.yaml)",
+  "description": "Schema for unified verdict.gen.yaml version 1 configuration across TypeScript, Go, Rust, inline SQL, and catalog targets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "allOf": [
+    {
+      "oneOf": [{ "required": ["policy"] }, { "required": ["program"] }]
+    },
+    {
+      "anyOf": [
+        { "required": ["typescript"] },
+        { "required": ["go"] },
+        { "required": ["rust"] },
+        { "required": ["sql"] },
+        { "required": ["catalog"] }
+      ]
+    }
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Configuration schema version. Must be 1."
+    },
+    "policy": {
+      "$ref": "#/$defs/ProgramSource",
+      "description": "Path, glob pattern, or non-empty list of paths/globs resolving to .vd source file(s), relative to verdict.gen.yaml. Mutually exclusive alias of program."
+    },
+    "program": {
+      "$ref": "#/$defs/ProgramSource",
+      "description": "Path, glob pattern, or non-empty list of paths/globs resolving to .vd source file(s), relative to verdict.gen.yaml. Mutually exclusive alias of policy."
+    },
+    "authorize": {
+      "$ref": "#/$defs/AuthorizeMap",
+      "description": "Root default authorization resources inherited by SDK targets that omit authorize."
+    },
+    "queries": {
+      "$ref": "#/$defs/QueryList",
+      "description": "Root default custom queries inherited by SDK targets that omit queries."
+    },
+    "context": {
+      "$ref": "#/$defs/ContextModeMap",
+      "description": "Root default @context availability modes inherited by all targets, resources, queries, and inline SQL entries."
+    },
+    "catalog": {
+      "description": "Output path(s) for generated table catalog JSON.",
+      "oneOf": [
+        { "$ref": "#/$defs/CatalogEntry" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/CatalogEntry" }
+        }
+      ]
+    },
+    "typescript": {
+      "description": "One or more TypeScript AOT SDK targets.",
+      "oneOf": [
+        { "$ref": "#/$defs/TypeScriptTarget" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/TypeScriptTarget" }
+        }
+      ]
+    },
+    "go": {
+      "description": "One or more Go AOT SDK targets.",
+      "oneOf": [
+        { "$ref": "#/$defs/GoTarget" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/GoTarget" }
+        }
+      ]
+    },
+    "rust": {
+      "description": "One or more Rust AOT SDK targets (consumed by useverdict-build).",
+      "oneOf": [
+        { "$ref": "#/$defs/RustTarget" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/RustTarget" }
+        }
+      ]
+    },
+    "sql": {
+      "$ref": "#/$defs/SqlTarget",
+      "description": "Inline SQL template expansion target."
+    }
+  },
+  "$defs": {
+    "NonEmptyPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "ProgramSource": {
+      "description": "Single path/glob pattern or non-empty list of unique paths/glob patterns resolving to .vd source files.",
+      "oneOf": [
+        { "$ref": "#/$defs/NonEmptyPath" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/NonEmptyPath" }
+        }
+      ]
+    },
+    "Identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "Operation": {
+      "type": "string",
+      "enum": [
+        "authorize",
+        "enforce",
+        "enumerate",
+        "filter",
+        "sql.is_authorized",
+        "sql.authorized_ids"
+      ]
+    },
+    "SqlOperation": {
+      "type": "string",
+      "enum": ["sql.is_authorized", "sql.authorized_ids"]
+    },
+    "SqlVariantsMode": {
+      "type": "string",
+      "enum": ["specialized", "shared"],
+      "default": "specialized"
+    },
+    "ContextMode": {
+      "type": "string",
+      "enum": ["dynamic", "present", "absent"],
+      "description": "Expected runtime availability of a @context predicate: dynamic (0, 1, or N), present (>= 1), or absent (0)."
+    },
+    "ContextModeMap": {
+      "type": "object",
+      "description": "Map of @context predicate names (bare name or name/arity) to dynamic, present, or absent.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][a-zA-Z0-9_]*(/[1-3])?$": {
+          "$ref": "#/$defs/ContextMode"
+        }
+      }
+    },
+    "ContextCombinations": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Explicit list of allowed @context mode maps for a single target, resource, or query.",
+      "items": {
+        "$ref": "#/$defs/ContextModeMap"
+      }
+    },
+    "CatalogEntry": {
+      "oneOf": [
+        { "$ref": "#/$defs/NonEmptyPath" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["out"],
+          "properties": {
+            "out": { "$ref": "#/$defs/NonEmptyPath" }
+          }
+        }
+      ]
+    },
+    "ResourceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actions", "operations"],
+      "not": {
+        "required": ["context", "context_combinations"]
+      },
+      "properties": {
+        "actions": {
+          "oneOf": [
+            { "type": "string", "const": "*" },
+            {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          ]
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/Operation" }
+        },
+        "context": { "$ref": "#/$defs/ContextModeMap" },
+        "context_combinations": { "$ref": "#/$defs/ContextCombinations" }
+      }
+    },
+    "AuthorizeMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Za-z][A-Za-z0-9_]*$": {
+          "$ref": "#/$defs/ResourceConfig"
+        }
+      }
+    },
+    "QueryConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "query", "mode"],
+      "not": {
+        "required": ["context", "context_combinations"]
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["check", "query"]
+        },
+        "inputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/Identifier" }
+        },
+        "context": { "$ref": "#/$defs/ContextModeMap" },
+        "context_combinations": { "$ref": "#/$defs/ContextCombinations" }
+      }
+    },
+    "QueryList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/QueryConfig" }
+    },
+    "TypeScriptTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "not": {
+        "required": ["context", "context_combinations"]
+      },
+      "properties": {
+        "out": {
+          "$ref": "#/$defs/NonEmptyPath",
+          "default": "src/generated/verdict"
+        },
+        "id_types": {
+          "type": "string",
+          "enum": ["raw", "branded"],
+          "default": "raw"
+        },
+        "integer_mode": {
+          "type": "string",
+          "enum": ["bigint", "number", "adaptive"],
+          "default": "bigint"
+        },
+        "sql_variants": { "$ref": "#/$defs/SqlVariantsMode" },
+        "max_variants": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 64
+        },
+        "sql_comments": { "type": "boolean", "default": false },
+        "defensive_collation": { "type": "boolean", "default": false },
+        "use_search_path": { "type": "boolean", "default": false },
+        "emit_test_fake": { "type": "boolean", "default": false },
+        "authorize": { "$ref": "#/$defs/AuthorizeMap" },
+        "queries": { "$ref": "#/$defs/QueryList" },
+        "context": { "$ref": "#/$defs/ContextModeMap" },
+        "context_combinations": { "$ref": "#/$defs/ContextCombinations" }
+      }
+    },
+    "GoTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "not": {
+        "required": ["context", "context_combinations"]
+      },
+      "properties": {
+        "package": {
+          "$ref": "#/$defs/Identifier",
+          "default": "verdict"
+        },
+        "out": {
+          "$ref": "#/$defs/NonEmptyPath",
+          "default": "internal/verdict"
+        },
+        "driver": {
+          "type": "string",
+          "enum": ["pgx/v5", "stdsql", "adapter", "none"],
+          "default": "pgx/v5"
+        },
+        "uuid_type": {
+          "type": "string",
+          "enum": ["google/uuid", "pgtype", "string"],
+          "default": "google/uuid"
+        },
+        "id_types": {
+          "type": "string",
+          "enum": ["raw", "newtype"],
+          "default": "raw"
+        },
+        "sql_variants": { "$ref": "#/$defs/SqlVariantsMode" },
+        "max_variants": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 64
+        },
+        "sql_comments": { "type": "boolean", "default": false },
+        "defensive_collation": { "type": "boolean", "default": false },
+        "use_search_path": { "type": "boolean", "default": false },
+        "emit_test_fake": { "type": "boolean", "default": false },
+        "test_package": { "$ref": "#/$defs/Identifier" },
+        "authorize": { "$ref": "#/$defs/AuthorizeMap" },
+        "queries": { "$ref": "#/$defs/QueryList" },
+        "context": { "$ref": "#/$defs/ContextModeMap" },
+        "context_combinations": { "$ref": "#/$defs/ContextCombinations" }
+      },
+      "if": {
+        "required": ["driver"],
+        "properties": {
+          "driver": { "const": "none" }
+        }
+      },
+      "then": {
+        "properties": {
+          "queries": { "maxItems": 0 },
+          "authorize": {
+            "additionalProperties": {
+              "properties": {
+                "operations": {
+                  "items": { "$ref": "#/$defs/SqlOperation" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "RustTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "not": {
+        "required": ["context", "context_combinations"]
+      },
+      "properties": {
+        "out": { "$ref": "#/$defs/NonEmptyPath" },
+        "sql_variants": { "$ref": "#/$defs/SqlVariantsMode" },
+        "max_variants": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 64
+        },
+        "sql_comments": { "type": "boolean", "default": false },
+        "defensive_collation": { "type": "boolean", "default": false },
+        "use_search_path": { "type": "boolean", "default": false },
+        "emit_test_fake": { "type": "boolean", "default": false },
+        "actions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "authorize": { "$ref": "#/$defs/AuthorizeMap" },
+        "queries": { "$ref": "#/$defs/QueryList" },
+        "context": { "$ref": "#/$defs/ContextModeMap" },
+        "context_combinations": { "$ref": "#/$defs/ContextCombinations" }
+      }
+    },
+    "SqlInlineEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["src", "out"],
+      "properties": {
+        "src": { "$ref": "#/$defs/NonEmptyPath" },
+        "out": { "$ref": "#/$defs/NonEmptyPath" },
+        "context": { "$ref": "#/$defs/ContextModeMap" }
+      }
+    },
+    "SqlTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inline"],
+      "properties": {
+        "inline": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/SqlInlineEntry" }
+        },
+        "lint": {
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^.+$": {
+              "type": "string",
+              "enum": ["error", "warn", "off"]
+            }
+          }
+        },
+        "sql_comments": { "type": "boolean", "default": false },
+        "defensive_collation": { "type": "boolean", "default": false },
+        "use_search_path": { "type": "boolean", "default": false },
+        "context": { "$ref": "#/$defs/ContextModeMap" }
+      }
+    }
+  }
+}
