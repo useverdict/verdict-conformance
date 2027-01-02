@@ -54,3 +54,9 @@ grep -rnE '\b(sorry|admit|axiom)\b' VerdictSpec/
 ```
 
 No proof shortcuts appear in the output (only comment or identifier matches, and CI enforces this automatically with a comment-aware check).
+
+## Data invariants
+
+`VerdictSpec/Invariant.lean` checks context activation and finite-domain satisfaction over request facts. For bundles with declarations, the stdio response includes `holdsDataInvariants` in request order. `guardedConformsRequest` checks exact decisions when invariants hold and typed results when they fail.
+
+`Proofs.lean` proves exactness, reflexivity and positive replay soundness. The replay theorem checks negative premises against the request facts and requires cited invariants to hold. It covers chained implications, unary context equalities and positive rule instances.

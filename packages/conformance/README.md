@@ -335,3 +335,13 @@ Workers communicate over `stdin`/`stdout` using the line-delimited JSON `WorkerR
 ## License
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Data invariants
+
+```sh
+verdict-conformance invariants --worker "oracle=verdict-oracle --stdio" --dialect sqlite --out-dir failures
+```
+
+The campaign runs a showcase and 50 seeded sessions per level by default. Use `--level 1` for ground facts or `--level 2` for mapped tables. The default dialect is `pg`. Set `--seeds` and `--seed-prefix` to repeat a run. Repeat `--worker` to check multiple targets.
+
+Proof coverage is on by default. Workers may return `prove-unsupported` unless you set `--strict`. The campaign checks exact results when invariants hold and well-typed results when data violates an active invariant. Each session repeats queries with empty context to detect stale plan reuse. Use `--json` for compact output and `--out-dir` to save minimized worker requests.

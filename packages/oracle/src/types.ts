@@ -45,7 +45,15 @@ export type TableMappingDecl = {
   where?: WhereAst;
 };
 export type GroundFact = { predicate: string; relation?: string; terms: GroundValue[] };
+export type ProofAssumption = { id: string; label?: string; rule: string; rationale?: string };
+export type DataInvariantAst = ProofAssumption & {
+  negated: boolean;
+  conclusion: ConditionAst[];
+  premise?: ConditionAst;
+};
+export type ProofStep = GroundFact & { assumedBy?: string };
 export type SemanticBundle = {
+  dataInvariants?: DataInvariantAst[];
   profile?: "general" | "authorization";
   negation?: "fact_only" | "stratified";
   version: 1;
@@ -83,7 +91,12 @@ export type BundleRequest = {
   operations: BundleOperation[];
 };
 export type ProveOperation = GroundFact & { id: string; kind: "prove" };
-export type ProofWitness = { kind: "proof"; value: boolean; steps: GroundFact[] };
+export type ProofWitness = {
+  kind: "proof";
+  value: boolean;
+  steps: ProofStep[];
+  assumptions?: ProofAssumption[];
+};
 export type BundleOperation =
   | ProveOperation
   | { id: string; kind: "authorize"; actor: GroundValue; action: string; resource: GroundValue }

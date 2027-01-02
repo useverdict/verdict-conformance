@@ -1,3 +1,4 @@
+import VerdictSpec.Invariant
 import VerdictSpec.Script
 import VerdictSpec.Core
 import VerdictSpec.Mapping
@@ -1229,8 +1230,9 @@ theorem evalCore_success_source_correct (rules : List RuleAst) (facts : List Fac
     change Except.error _ = Except.ok _ at h
     contradiction
 
-def PositiveInstance (globals : Bindings) (domain : List GroundValue) (rule : RuleAst) (ground : GroundRule) : Prop :=
-  ∃ branch ∈ ruleBranches rule, (∀ lit ∈ branch, ∃ p ts, lit = .atom p ts) ∧
+def PositiveInstance (globals : Bindings) (domain : List GroundValue) (rule : RuleAst) (ground : GroundRule)
+    (eligible : ConditionAst → Bool := positiveAtom) : Prop :=
+  ∃ branch ∈ ruleBranches rule, branch.all eligible = true ∧
     ∃ bindings ∈ assignments domain (branchVars rule branch),
       instantiate globals rule branch bindings = some ground ∧ ground.negative = []
 
@@ -1314,47 +1316,38 @@ theorem witness_soundness (globals : Bindings) (rules : List RuleAst) (base resu
     · simp [yes] at no
     · exact negative positive
 
-def positiveRules (globals : Bindings) (rules : List RuleAst) (base : List Fact) : List GroundRule :=
-  let domain := activeDomain rules base globals
-  rules.flatMap fun rule =>
-    (ruleBranches rule).flatMap fun branch =>
-      if branch.all (fun lit => match lit with | .atom .. => true | _ => false) then
-        (assignments domain (branchVars rule branch)).filterMap (instantiate globals rule branch)
-      else []
-
 theorem positiveRules_iff (globals : Bindings) (rules : List RuleAst) (base : List Fact)
-    (ground : GroundRule) :
-    ground ∈ positiveRules globals rules base ↔
-      ∃ rule ∈ rules, PositiveInstance globals (activeDomain rules base globals) rule ground := by
+    (ground : GroundRule) (eligible : ConditionAst → Bool := positiveAtom)
+    (safe : ∀ lit, eligible lit = true → replayable lit = true := by
+      intro lit h; cases lit <;> simp [positiveAtom, replayable] at h ⊢) :
+    ground ∈ positiveRules globals rules base eligible ↔
+      ∃ rule ∈ rules, PositiveInstance globals (activeDomain rules base globals) rule ground eligible := by
   simp only [positiveRules, List.mem_flatMap]
   constructor
   · rintro ⟨rule, hr, branch, hb, h⟩
     split at h
     · rename_i pos
       obtain ⟨bindings, hm, hi⟩ := List.mem_filterMap.mp h
-      have atoms : ∀ lit ∈ branch, ∃ p ts, lit = .atom p ts := by
-        intro lit hl
-        have a := List.all_eq_true.mp pos lit hl
-        cases lit <;> simp at a <;> simp
       obtain ⟨head, literals, _, hl, he⟩ := instantiate_parts globals rule branch bindings ground hi
       have neg : ground.negative = [] := by
         rw [he]
         apply List.filterMap_eq_nil_iff.mpr
         intro lit hm
         obtain ⟨source, hs, eq⟩ := mapM_origin hl hm
-        obtain ⟨p, ts, rfl⟩ := atoms source hs
-        cases hargs : ts.mapM (patternTerm bindings globals) with
-        | none => simp [groundLiteral, hargs] at eq
-        | some args => simp [groundLiteral, hargs] at eq; subst lit; rfl
-      exact ⟨rule, hr, branch, hb, atoms, bindings, hm, hi, neg⟩
+        have allowed := safe source (List.all_eq_true.mp pos source hs)
+        cases source <;> simp [replayable] at allowed
+        · rename_i p ts
+          cases hargs : ts.mapM (patternTerm bindings globals) with
+          | none => simp [groundLiteral, hargs] at eq
+          | some args => simp [groundLiteral, hargs] at eq; subst lit; rfl
+        · rename_i op l r
+          cases left : termValue bindings globals l <;> cases right : termValue bindings globals r <;>
+            simp [groundLiteral, left, right] at eq
+          rw [← eq.2]; rfl
+      exact ⟨rule, hr, branch, hb, pos, bindings, hm, hi, neg⟩
     · simp at h
-  · rintro ⟨rule, hr, branch, hb, atoms, bindings, ht, hi, _⟩
+  · rintro ⟨rule, hr, branch, hb, pos, bindings, ht, hi, _⟩
     refine ⟨rule, hr, branch, hb, ?_⟩
-    have pos : branch.all (fun lit => match lit with | .atom .. => true | _ => false) = true := by
-      apply List.all_eq_true.mpr
-      intro lit hl
-      obtain ⟨p, ts, rfl⟩ := atoms lit hl
-      rfl
     rw [if_pos pos]
     exact List.mem_filterMap.mpr ⟨bindings, ht, hi⟩
 
@@ -1368,7 +1361,7 @@ def checkWitness (globals : Bindings) (rules : List RuleAst) (base result : List
     (goal : Fact) (decision : Bool) (steps : List Fact) : Bool :=
   let positive := positiveRules globals rules base
   (decision == result.contains goal) &&
-    if steps.isEmpty then !decision || !(evalStratum base positive).contains goal
+    if steps.isEmpty then !decision || !(evalStratum base (positiveRules globals rules base)).contains goal
     else decision && steps.contains goal && checkSteps base positive [] steps
 
 theorem checkSteps_sound (globals : Bindings) (rules : List RuleAst) (base known steps : List Fact)
@@ -1493,5 +1486,251 @@ theorem evaluateStep_preserves_store (s next : ScriptState) (request : BundleReq
   split at h <;> try contradiction
   cases h
   exact ⟨rfl,rfl⟩
+
+
+theorem guardedConforms_exact_when_invariants_hold (bundle : SemanticBundle) (request : BundleRequest)
+    (actual : List (String × OperationResult)) (h : holdsAllInvariants bundle request = true) :
+    guardedConformsRequest bundle request actual =
+      match evalRequest bundle request with
+      | .error _ => false
+      | .ok expected => compareOperations (exactOperation bundle request) request.operations expected actual := by
+  unfold guardedConformsRequest
+  have eq : guardedConformsOperation bundle request = exactOperation bundle request := by
+    funext op expected result
+    simp [guardedConformsOperation, h]
+  rw [eq]
+  rfl
+
+theorem guardedConforms_refl_of_evalRequest (bundle : SemanticBundle) (request : BundleRequest)
+    (expected : List (String × OperationResult)) (_valid : validateBundle bundle = .ok ())
+    (h : evalRequest bundle request = .ok expected) :
+    guardedConformsRequest bundle request expected = true := by
+  unfold guardedConformsRequest
+  rw [h]
+  unfold evalRequest at h
+  cases he : evalCore (reachableRules bundle request) (requestFacts bundle request)
+      request.runtimeBindings with
+  | error => rw [he] at h; contradiction
+  | ok facts =>
+    rw [he] at h
+    injection h with h
+    subst expected
+    induction request.operations with
+    | nil => rfl
+    | cons op ops ih =>
+      obtain ⟨id, op⟩ := op
+      cases op <;> simp [compareOperations, guardedConformsOperation, exactOperation, ih]
+
+
+private theorem positive_literal_mono {a b : List Fact} (sub : ∀ f ∈ a, f ∈ b)
+    (env : VariableBindings) (lit : ConditionAst)
+    (neg : negativePremise b env lit = true)
+    (h : literalHolds a env lit = true) : literalHolds b env lit = true := by
+  unfold literalHolds at *
+  cases he : groundLiteral env [] lit with
+  | none => simp [he] at h
+  | some g =>
+    cases g with
+    | negative p => simpa [negativePremise, he, literalHolds] using neg
+    | comparison => rfl
+    | positive p =>
+      simp only [he, present, List.any_eq_true] at h ⊢
+      obtain ⟨f, hf, m⟩ := h
+      exact ⟨f, sub f hf, m⟩
+
+private theorem exact_patterns (env : VariableBindings) (ts : List RuleTerm) (vs : List GroundValue)
+    (h : ts.mapM (termValue env []) = some vs) :
+    ts.mapM (patternTerm env []) = some (vs.map PatternTerm.exact) := by
+  induction ts generalizing vs with
+  | nil => simp at h; subst vs; rfl
+  | cons t ts ih =>
+    rw [List.mapM_cons] at h ⊢
+    cases e : termValue env [] t with
+    | none => simp [e] at h
+    | some v =>
+      cases f : ts.mapM (termValue env []) with
+      | none => simp [e, f] at h
+      | some rest =>
+        have p : patternTerm env [] t = some (.exact v) := by
+          cases t <;> simp [patternTerm, termValue] at e ⊢ <;> simp [e]
+        simp [e, f] at h
+        subst vs
+        simp [p, ih rest f]
+
+private theorem exact_match (p : String) (vs : List GroundValue) (f : Fact)
+    (h : Pattern.matches ⟨p,vs.map PatternTerm.exact⟩ f = true) : f = ⟨p,vs⟩ := by
+  obtain ⟨name, terms⟩ := f
+  simp [Pattern.matches] at h
+  obtain ⟨⟨rfl, len⟩, matched⟩ := h
+  congr
+  induction vs generalizing terms with
+  | nil => cases terms <;> simp_all
+  | cons v vs ih =>
+    cases terms with
+    | nil => simp at len
+    | cons t ts =>
+      simp [PatternTerm.matches] at matched
+      simp at len
+      have eq : v = t := by simpa using matched (.exact v) t (Or.inl ⟨rfl,rfl⟩)
+      rw [eq, ih ts (fun a b h => matched a b (Or.inr h)) len]
+
+private theorem context_sound (request : BundleRequest) (step : Fact) (env : VariableBindings)
+    (branch : List ConditionAst) (member other : RuleTerm) (known : List Fact)
+    (h : contextInstance request step env branch member other known = true)
+    (eq : termValue env [] member = termValue env [] other) :
+    step ∈ request.contextFacts := by
+  obtain ⟨p, terms⟩ := step
+  cases member <;> cases terms <;> simp [contextInstance] at h
+  case var.cons name ty v rest =>
+    cases rest <;> simp [contextInstance] at h
+    obtain ⟨value, i, _, hit⟩ := h
+    split at hit
+    · rename_i q n t _
+      simp at hit
+      obtain ⟨⟨⟨⟨rfl, _⟩, _⟩, presentMember⟩, _⟩ := hit
+      rw [value] at eq
+      have patterns := exact_patterns env [.var name ty] [v] (by simp [eq])
+      simp only [literalHolds, groundLiteral, patterns, bind, Option.bind, present,
+        List.any_eq_true] at presentMember
+      obtain ⟨f, hf, matchFact⟩ := presentMember
+      rw [exact_match _ _ _ matchFact] at hf
+      exact hf
+    · contradiction
+
+private theorem assumed_base (bundle : SemanticBundle) (request : BundleRequest)
+    (inv : DataInvariantAst) (known : List Fact) (step : Fact)
+    (holds : holdsInvariant bundle request inv = true)
+    (sub : ∀ f ∈ known, f ∈ requestFacts bundle request)
+    (ctx : ∀ f ∈ request.contextFacts, f ∈ requestFacts bundle request)
+    (h : assumedEntails bundle request inv known step = true) :
+    step ∈ requestFacts bundle request := by
+  simp only [assumedEntails, Bool.and_eq_true, Bool.not_eq_true, List.any_eq_true] at h
+  obtain ⟨⟨⟨pol, _⟩, active⟩, ⟨branch, env⟩, instanceOf, negative, accepted⟩ := h
+  simp [holdsInvariant, active, List.all_eq_true, pol] at holds
+  have transfer : ∀ xs : List Fact, (∀ f ∈ xs, f ∈ requestFacts bundle request) →
+      branch.all (literalHolds xs env) = true → inv.conclusion.all (literalHolds (requestFacts bundle request) env) = true := by
+    intro xs hx sat
+    have body : branch.all (literalHolds (requestFacts bundle request) env) = true := by
+      apply List.all_eq_true.mpr
+      intro lit hl
+      exact positive_literal_mono hx env lit (List.all_eq_true.mp negative lit hl) (List.all_eq_true.mp sat lit hl)
+    have test := holds branch env instanceOf
+    have neg : inv.negated = false := by cases h : inv.negated <;> simp [h] at pol ⊢
+    rcases test with ⟨lit,hl,hf⟩ | ok
+    · rw [List.all_eq_true.mp body lit hl] at hf
+      contradiction
+    · simpa [neg] using ok
+  unfold assumedInstance at accepted
+  split at accepted
+  · rename_i p terms eq
+    simp only [Bool.and_eq_true, beq_iff_eq] at accepted
+    obtain ⟨⟨name, values⟩, sat⟩ := accepted
+    have result := transfer known sub sat
+    rw [eq] at result
+    simp only [List.all_cons, Bool.and_eq_true, literalHolds, groundLiteral,
+      exact_patterns env terms step.terms values, bind, Option.bind, present, List.any_eq_true] at result
+    obtain ⟨f, hf, matched⟩ := result.1
+    rw [exact_match _ _ _ matched, name] at hf
+    exact hf
+  · rename_i l r eq
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at accepted
+    have result := transfer (known ++ request.contextFacts) (by
+      intro f hf
+      exact (List.mem_append.mp hf).elim (sub f) (ctx f)) accepted.1.1
+    rw [eq] at result
+    have same : termValue env [] l = termValue env [] r := by
+      cases a : termValue env [] l <;> cases b : termValue env [] r <;>
+        simp [literalHolds, groundLiteral, a, b, compareValues] at result ⊢
+      split at result <;> simp_all
+    exact accepted.2.elim (fun left => ctx step (context_sound _ _ _ _ _ _ _ left same))
+      (fun right => ctx step (context_sound _ _ _ _ _ _ _ right same.symm))
+  · contradiction
+
+
+def positiveClosure (bundle : SemanticBundle) (request : BundleRequest) (full : List Fact) (f : Fact) : Prop :=
+  let base := requestFacts bundle request
+  let rules := positiveRules request.runtimeBindings bundle.rules.all base replayable
+  f ∈ evalStratum base rules ∨ (synthesizesAuthorize bundle = true ∧ f.predicate = "authorize" ∧
+    (Fact.mk "allow" f.terms) ∈ evalStratum base rules ∧ (Fact.mk "deny" f.terms) ∉ full)
+
+theorem assumedWitness_positive_sound (bundle : SemanticBundle) (request : BundleRequest)
+    (full : List Fact) (citations : List ProofAssumption) (steps : List ProofStep)
+    (ctx : ∀ f ∈ request.contextFacts, f ∈ requestFacts bundle request)
+    (holds : ∀ inv ∈ bundle.dataInvariants, assumptionOf inv ∈ citations →
+      holdsInvariant bundle request inv = true)
+    (accepted : replaySteps bundle request full
+      (positiveRules request.runtimeBindings bundle.rules.all (requestFacts bundle request) replayable) citations [] steps = true) :
+    ∀ f ∈ steps.map ProofStep.fact, (pureBase bundle f = true → f ∈ requestFacts bundle request) ∧
+      positiveClosure bundle request full f := by
+  let base := requestFacts bundle request
+  let rules := positiveRules request.runtimeBindings bundle.rules.all base replayable
+  let sound := fun f => (pureBase bundle f = true → f ∈ base) ∧ positiveClosure bundle request full f
+  have replay : ∀ (todo : List ProofStep) (known : List Fact), (∀ f ∈ known, sound f) →
+      replaySteps bundle request full rules citations known todo = true →
+      ∀ f ∈ todo.map ProofStep.fact, sound f := by
+    intro todo
+    induction todo with
+    | nil => simp
+    | cons step rest ih =>
+      intro known prior ok
+      simp only [replaySteps, Bool.and_eq_true] at ok
+      have closure : ∀ f ∈ known, f.predicate ≠ "authorize" → f ∈ evalStratum base rules := by
+        intro f hf name
+        exact (prior f hf).2.elim id (fun auth => False.elim (name auth.2.1))
+      have head : sound step.fact := by
+        have grounded : step.fact ∈ base → sound step.fact := fun hf =>
+          ⟨fun _ => hf, Or.inl ((evalStratum_correct _ _ _).mpr (.base _ hf))⟩
+        unfold replayStep at ok
+        split at ok
+        · obtain ⟨inv, decl, test⟩ := List.any_eq_true.mp ok.1
+          simp only [Bool.and_eq_true, List.contains_iff] at test
+          apply grounded
+          apply assumed_base _ _ _ _ _ (holds inv decl test.1.2) _ ctx test.2
+          intro f hf
+          exact (prior f (List.mem_filter.mp hf).1).1 (List.mem_filter.mp hf).2
+        · simp only [Bool.or_eq_true, Bool.and_eq_true, List.contains_iff, bne_iff_ne, beq_iff_eq,
+            Bool.not_eq_true] at ok
+          rcases ok.1 with (hf | derived) | auth
+          · exact grounded hf
+          · obtain ⟨r, hr, eq, enabled⟩ := (enabledHead_iff _ _ _ _).mp derived
+            obtain ⟨source, hs, _, _, _, _, _, instanceOf, neg⟩ := (positiveRules_iff _ _ _ _ replayable (fun _ h => h)).mp hr
+            obtain ⟨_, _, _, _, shape⟩ := instantiate_parts _ _ _ _ _ instanceOf
+            have name : source.predicate = step.fact.predicate := by rw [← eq, shape]
+            refine ⟨fun pure => ?_, Or.inl ?_⟩
+            · simp [pureBase, List.any_eq_true] at pure
+              exact False.elim (pure.1.2 source hs name)
+            · rw [← eq]
+              apply (evalStratum_correct _ _ _).mpr
+              have matchesAll := ((enabled_iff _ _ _).mp enabled).1
+              have existsWitness : ∀ p, ∃ f, p ∈ r.positive → f ∈ known.filter (fun f => !synthesizesAuthorize bundle || f.predicate != "authorize") ∧ p.matches f = true := by
+                intro p
+                by_cases hp : p ∈ r.positive
+                · obtain ⟨f,hf,m⟩ := matchesAll p hp
+                  exact ⟨f,fun _ => ⟨hf,m⟩⟩
+                · exact ⟨default,fun h => False.elim (hp h)⟩
+              let witness := fun p => Classical.choose (existsWitness p)
+              apply Derives.rule r hr witness
+              · exact fun p hp => (Classical.choose_spec (existsWitness p) hp).2
+              · intro p hp
+                have m := Classical.choose_spec (existsWitness p) hp
+                apply (evalStratum_correct _ _ _).mp
+                obtain ⟨inKnown, allowed⟩ := List.mem_filter.mp m.1
+                rcases (prior _ inKnown).2 with derived | synth
+                · exact derived
+                · simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne] at allowed
+                  exact False.elim (allowed.elim (by simp [synth.1]) (fun h => h synth.2.1))
+              · simp [neg]
+          · refine ⟨fun pure => ?_, Or.inr ⟨auth.1.1.1, auth.1.1.2, closure _ auth.1.2 (by simp), by simpa using auth.2⟩⟩
+            simp [pureBase, auth.1.1.1, auth.1.1.2] at pure
+      intro f hf
+      simp only [List.map_cons, List.mem_cons] at hf
+      rcases hf with rfl | hf
+      · exact head
+      · apply ih _ _ ok.2 f hf
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact head
+        · exact prior x hx
+  exact replay steps [] (by simp) accepted
 
 end VerdictSpec

@@ -257,6 +257,32 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
         throw new Error("Unknown condition");
     }
   };
+  function checkSafety(body: ConditionAst | undefined, required: RuleTerm[]) {
+    for (const branch of branches(body)) {
+      const boundNames = new Set<string>();
+      const bound = (term: RuleTerm) =>
+        term.kind === "const" ||
+        term.kind === "global" ||
+        (term.kind === "var" && boundNames.has(term.name));
+      const pending = [...branch];
+      while (pending.length) {
+        const index = pending.findIndex((item) => ready(item, bound));
+        requireValid(index >= 0, "Unsafe rule body");
+        const item = pending.splice(index, 1)[0]!;
+        const terms =
+          item.kind === "atom"
+            ? item.terms
+            : item.kind === "cmp" && item.op === "eq"
+              ? [item.left, item.right]
+              : [];
+        for (const term of terms) if (term.kind === "var") boundNames.add(term.name);
+      }
+      requireValid(
+        required.every((t) => t.kind === "wildcard" || bound(t)),
+        "Unsafe rule head",
+      );
+    }
+  }
   requireValid(
     isObject(bundle.rules) &&
       Object.keys(bundle.rules).length === 3 &&
@@ -287,30 +313,64 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       );
       checkAtom(rule.head.predicate, rule.head.terms);
       if (rule.body !== undefined) checkCondition(rule.body);
-      for (const branch of branches(rule.body)) {
-        const boundNames = new Set<string>();
-        const bound = (term: RuleTerm) =>
-          term.kind === "const" ||
-          term.kind === "global" ||
-          (term.kind === "var" && boundNames.has(term.name));
-        const pending = [...branch];
-        while (pending.length) {
-          const index = pending.findIndex((item) => ready(item, bound));
-          requireValid(index >= 0, "Unsafe rule body");
-          const item = pending.splice(index, 1)[0]!;
-          const terms =
-            item.kind === "atom"
-              ? item.terms
-              : item.kind === "cmp" && item.op === "eq"
-                ? [item.left, item.right]
-                : [];
-          for (const term of terms) if (term.kind === "var") boundNames.add(term.name);
-        }
-        requireValid(rule.head.terms.every(bound), "Unsafe rule head");
-      }
+      checkSafety(rule.body, rule.head.terms);
     }
   }
   const allRules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
+  const ids = new Set<string>();
+  if (bundle.dataInvariants !== undefined)
+    requireValid(Array.isArray(bundle.dataInvariants), "Invalid invariants");
+  for (const inv of bundle.dataInvariants ?? []) {
+    requireValid(
+      isObject(inv) &&
+        typeof inv.id === "string" &&
+        inv.id.length > 0 &&
+        !ids.has(inv.id) &&
+        (inv.label === undefined ? /^#assume_[1-9]\d*$/.test(inv.id) : inv.label === inv.id) &&
+        typeof inv.rule === "string" &&
+        inv.rule.startsWith("assume ") &&
+        (inv.rationale === undefined ||
+          (typeof inv.rationale === "string" && inv.rationale.length > 0)),
+      "Invalid invariant metadata",
+    );
+    ids.add(inv.id);
+    requireValid(
+      typeof inv.negated === "boolean" &&
+        Array.isArray(inv.conclusion) &&
+        inv.conclusion.length > 0 &&
+        (inv.negated || (inv.conclusion.length === 1 && inv.premise !== undefined)) &&
+        inv.conclusion.every((c) => c?.kind === "atom" || c?.kind === "cmp"),
+      "Invalid invariant conclusion",
+    );
+    variableTypes.clear();
+    const conclusion: ConditionAst = { kind: "and", items: inv.conclusion };
+    const body: ConditionAst = {
+      kind: "and",
+      items: inv.premise === undefined ? [conclusion] : [conclusion, inv.premise],
+    };
+    checkCondition(body);
+    for (const { predicate } of dependencies(body))
+      requireValid(
+        pred.get(predicate)?.kind === "fact" &&
+          !allRules.some((r) => r.head.predicate === predicate) &&
+          (general || !["allow", "deny", "authorize"].includes(predicate)),
+        "Invariant requires a pure base fact",
+      );
+    for (const branch of branches(body))
+      for (const item of branch)
+        requireValid(
+          (item.kind === "cmp" ? [item.left, item.right] : item.terms).every(
+            (t) => t.kind !== "global",
+          ),
+          "Global in invariant",
+        );
+    checkSafety(
+      inv.premise ?? conclusion,
+      inv.conclusion.flatMap((c) =>
+        c.kind === "atom" ? c.terms : c.kind === "cmp" ? [c.left, c.right] : [],
+      ),
+    );
+  }
   if (!general) {
     for (const rule of allRules)
       for (const { predicate } of dependencies(rule.body))
@@ -469,6 +529,21 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
       requireValid(isObject(operation) && typeof operation.id === "string", "Invalid operation ID");
       if (operation.kind === "prove") {
         const declaration = pred.get(operation.relation ?? operation.predicate);
+        if (!general && operation.predicate === "authorize" && !declaration) {
+          requireValid(
+            Array.isArray(operation.terms) &&
+              operation.terms.length === 3 &&
+              operation.terms[1]?.kind === "string" &&
+              operation.terms[0]?.kind === "identity" &&
+              operation.terms[2]?.kind === "identity",
+            "Invalid authorization proof goal",
+          );
+          checkAtom(
+            "allow",
+            operation.terms.map((value) => ({ kind: "const", value })),
+          );
+          continue;
+        }
         requireValid(
           declaration &&
             Array.isArray(operation.terms) &&
@@ -577,6 +652,13 @@ export function validateSemanticBundle(input: unknown): asserts input is Semanti
 }
 
 /** Follow positive and negative dependencies, including both authorization decisions. */
+export function synthesizesAuthorize(bundle: SemanticBundle) {
+  return (
+    bundle.profile !== "general" &&
+    !bundle.declarations.predicates.some((d) => d.name === "authorize")
+  );
+}
+
 export function reachableRules(
   bundle: SemanticBundle,
   request: SemanticBundle["requests"][number],
@@ -584,7 +666,11 @@ export function reachableRules(
   const rules = [...bundle.rules.helpers, ...bundle.rules.allows, ...bundle.rules.denies];
   const needed = new Set<string>();
   for (const op of request.operations) {
-    if (op.kind === "query" || op.kind === "prove") needed.add(op.relation ?? op.predicate);
+    if (
+      op.kind === "query" ||
+      (op.kind === "prove" && (!synthesizesAuthorize(bundle) || op.predicate !== "authorize"))
+    )
+      needed.add(op.relation ?? op.predicate);
     else {
       needed.add("allow");
       needed.add("deny");

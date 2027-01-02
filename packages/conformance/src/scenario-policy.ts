@@ -1,4 +1,6 @@
+import { renderInvariantRule } from "./render-vd.js";
 import type {
+  DataInvariantAst,
   SemanticBundle,
   GroundValue,
   RuleTerm,
@@ -19,6 +21,7 @@ type Source = {
   physical?: string[];
 };
 type Parsed = {
+  invariants: DataInvariantAst[];
   sources: Source[];
   rules: RuleAst[];
   globals: SemanticBundle["declarations"]["globals"];
@@ -108,6 +111,30 @@ function lower(parsed: Parsed, bundle: SemanticBundle) {
       }
     }
   }
+  if (parsed.invariants.length)
+    bundle.dataInvariants = parsed.invariants.map((inv) => {
+      const body: ConditionAst = {
+        kind: "and",
+        items: [...inv.conclusion, ...(inv.premise ? [inv.premise] : [])],
+      };
+      const typed = specialize(
+        { id: inv.id, head: { predicate: "", terms: [] }, body },
+        signatures,
+        domain,
+        [],
+        false,
+      );
+      if (typed.length !== 1 || typed[0]!.body?.kind !== "and")
+        throw Error("Ambiguous invariant " + inv.id);
+      const items = typed[0]!.body.items;
+      const result = {
+        ...inv,
+        conclusion: items.slice(0, inv.conclusion.length),
+        ...(inv.premise ? { premise: items.at(-1)! } : {}),
+      };
+      result.rule = renderInvariantRule(result);
+      return result;
+    });
   const names = new Map<string, string>();
   const declared = new Set(signatures.keys());
   const fresh = (name: string) => {
@@ -550,6 +577,7 @@ class Reader {
   }
   program(): Parsed {
     const parsed: Parsed = {
+      invariants: [],
       sources: [],
       rules: [],
       globals: [],
@@ -559,10 +587,46 @@ class Reader {
     let table: string | undefined;
     let columns: string[] = [];
     let physical: string[] = [];
+    let assumptionOrdinal = 0;
     let explicitProfile = false;
     let context = false;
     let filters: WhereAst[] = [];
     while (this.peek()) {
+      if (this.accept("@data_invariant")) {
+        let rationale: string | undefined;
+        if (this.accept("(")) {
+          rationale = this.string();
+          this.take(")");
+        }
+        const label = this.tokens[this.at + 1] === ":" ? this.name() : undefined;
+        if (label) this.take(":");
+        this.take("assume");
+        assumptionOrdinal++;
+        let negated = false;
+        while (this.accept("not")) negated = !negated;
+        const head = this.condition();
+        const conclusion = head.kind === "and" ? head.items : [head];
+        const premise = this.accept("if") ? this.condition() : undefined;
+        this.take(";");
+        parsed.invariants.push({
+          id: label ?? "#assume_" + assumptionOrdinal,
+          ...(label ? { label } : {}),
+          ...(rationale ? { rationale } : {}),
+          rule: "",
+          negated,
+          conclusion,
+          ...(premise ? { premise } : {}),
+        });
+        continue;
+      }
+      if (this.accept("assume")) {
+        assumptionOrdinal++;
+        while (this.accept("not")) {}
+        this.condition();
+        if (this.accept("if")) this.condition();
+        this.take(";");
+        continue;
+      }
       if (this.accept("@database") || this.accept("@profile")) {
         const directive = this.tokens[this.at - 1];
         this.take("(");
@@ -660,6 +724,8 @@ class Reader {
           filters = [];
         }
       } else {
+        const label = this.tokens[this.at + 1] === ":" ? this.name() : undefined;
+        if (label) this.take(":");
         const head = this.atom();
         if (
           !explicitProfile &&
@@ -668,7 +734,7 @@ class Reader {
         )
           parsed.profile = "authorization";
         parsed.rules.push({
-          id: "source_" + parsed.rules.length,
+          id: label ?? "source_" + parsed.rules.length,
           head,
           ...(this.accept("if") ? { body: this.condition() } : {}),
         });

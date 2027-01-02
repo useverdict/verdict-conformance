@@ -1,5 +1,6 @@
 import { formatUtcTimestamptz } from "@useverdict/oracle";
 import type {
+  DataInvariantAst,
   ComparisonOp,
   ConditionAst,
   GroundValue,
@@ -39,9 +40,14 @@ export function renderPolicyVd(bundle: SemanticBundle, script = false): string {
   const lines: string[] = [];
   if (script) lines.push(`@profile("${bundle.profile ?? "authorization"}")`);
 
-  if (bundle.level === "physical-sql") {
+  if (
+    bundle.level === "physical-sql" ||
+    (bundle.dataInvariants?.length && bundle.declarations.predicates.some((p) => p.acceptContext))
+  ) {
     const dialect =
-      bundle.capabilities.includes("core-mapped-sqlite") &&
+      (bundle.level === "deductive"
+        ? bundle.renderedPolicyVd.includes('@database("sqlite")')
+        : bundle.capabilities.includes("core-mapped-sqlite")) &&
       !bundle.capabilities.includes("core-mapped-pg")
         ? "sqlite"
         : "postgres";
@@ -49,6 +55,17 @@ export function renderPolicyVd(bundle: SemanticBundle, script = false): string {
     lines.push("");
   }
 
+  for (const inv of bundle.dataInvariants ?? []) {
+    const rationale = inv.rationale ? "(" + renderStringLiteral(inv.rationale) + ")" : "";
+    lines.push(
+      "@data_invariant" +
+        rationale +
+        " " +
+        (inv.label ? inv.label + ": " : "") +
+        renderInvariantRule(inv) +
+        ";",
+    );
+  }
   if (script) lines.push("@tag(#_program) {");
   for (const globalDecl of bundle.declarations.globals) {
     lines.push(`declare $${globalDecl.name}: ${renderVdType(globalDecl.typeName)};`);
@@ -75,7 +92,9 @@ export function renderPolicyVd(bundle: SemanticBundle, script = false): string {
     }
   } else {
     for (const pred of factPredicates) {
-      lines.push(`declare ${pred.name}(${pred.argTypes.map(renderVdType).join(", ")});`);
+      lines.push(
+        `${pred.acceptContext && bundle.dataInvariants?.length ? "@context " : ""}declare ${pred.name}(${pred.argTypes.map(renderVdType).join(", ")});`,
+      );
     }
   }
 
@@ -98,17 +117,11 @@ function renderVdType(typeName: string): string {
   return typeName === "bool" ? "boolean" : typeName;
 }
 
-function escapeVdString(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t");
-}
-
 function renderStringLiteral(value: string): string {
-  return `"${escapeVdString(value)}"`;
+  // Blood uses four hex digits for controls other than tab, newline and carriage return.
+  return JSON.stringify(value).replace(/\\(?:\\|b|f)/g, (escape) =>
+    escape === "\\b" ? "\\u0008" : escape === "\\f" ? "\\u000c" : escape,
+  );
 }
 
 function renderColumnName(column: string): string {
@@ -130,13 +143,19 @@ export function renderGroundValue(value: GroundValue): string {
   }
 }
 
-function renderTerm(term: RuleTerm, allowWildcard: boolean): string {
+function renderTerm(term: RuleTerm, allowWildcard: boolean, canonical = false): string {
   switch (term.kind) {
     case "var":
       return term.name;
     case "global":
       return `$${term.name}`;
     case "const":
+      if (
+        canonical &&
+        term.value.kind === "identity" &&
+        /^(?:[a-zA-Z_]\w*|-?\d+)$/.test(term.value.id)
+      )
+        return term.value.entityType + ":" + term.value.id;
       return renderGroundValue(term.value);
     case "wildcard":
       if (!allowWildcard)
@@ -145,18 +164,22 @@ function renderTerm(term: RuleTerm, allowWildcard: boolean): string {
   }
 }
 
-function renderAtom(predicate: string, terms: RuleTerm[]): string {
-  return `${predicate}(${terms.map((t) => renderTerm(t, true)).join(", ")})`;
+function renderAtom(predicate: string, terms: RuleTerm[], canonical = false): string {
+  return `${predicate}(${terms.map((t) => renderTerm(t, true, canonical)).join(", ")})`;
 }
 
-function renderCondition(condition: ConditionAst, parentKind?: "and" | "or"): string {
+function renderCondition(
+  condition: ConditionAst,
+  parentKind?: "and" | "or",
+  canonical = false,
+): string {
   switch (condition.kind) {
     case "atom":
-      return renderAtom(condition.predicate, condition.terms);
+      return renderAtom(condition.predicate, condition.terms, canonical);
     case "not":
-      return `not ${renderAtom(condition.predicate, condition.terms)}`;
+      return `not ${renderAtom(condition.predicate, condition.terms, canonical)}`;
     case "cmp":
-      return `${renderTerm(condition.left, false)} ${RULE_COMP_OPS[condition.op]} ${renderTerm(condition.right, false)}`;
+      return `${renderTerm(condition.left, false, canonical)} ${RULE_COMP_OPS[condition.op]} ${renderTerm(condition.right, false, canonical)}`;
     case "and": {
       if (condition.items.length === 0) return "true = true";
       const parts = condition.items.map((item) => renderCondition(item, "and"));
@@ -169,6 +192,36 @@ function renderCondition(condition: ConditionAst, parentKind?: "and" | "or"): st
       return parentKind === "and" && parts.length > 1 ? `(${joined})` : joined;
     }
   }
+}
+
+// Blood prints the parsed disjunction of conjunctions in source order.
+function canonicalBranches(condition: ConditionAst): string[][] {
+  if (condition.kind === "or") return condition.items.flatMap(canonicalBranches);
+  if (condition.kind === "and")
+    return condition.items.reduce<string[][]>(
+      (arms, item) => {
+        const suffixes = canonicalBranches(item);
+        return arms.flatMap((arm) => suffixes.map((suffix) => [...arm, ...suffix]));
+      },
+      [[]],
+    );
+  return [[renderCondition(condition, undefined, true)]];
+}
+
+/** Render the canonical assumption text shared with proof citations. */
+export function renderInvariantRule(inv: DataInvariantAst) {
+  const conclusion = inv.conclusion.map((c) => renderCondition(c, undefined, true)).join(" and ");
+  return (
+    "assume " +
+    (inv.negated ? "not " : "") +
+    (inv.conclusion.length > 1 ? "(" + conclusion + ")" : conclusion) +
+    (inv.premise
+      ? " if " +
+        canonicalBranches(inv.premise)
+          .map((arm) => arm.join(" and "))
+          .join(" or ")
+      : "")
+  );
 }
 
 export function renderRule(rule: RuleAst): string {

@@ -150,6 +150,11 @@ def parseRequest (j : Json) : Except String BundleRequest := do
   pure ⟨← str j "id", ← field j "runtimeBindings" >>= (record · parseValue),
     ← arr j "contextFacts" parseFact, ← arr j "operations" parseOperation⟩
 
+def parseInvariant (j : Json) : Except String DataInvariantAst := do
+  pure ⟨← str j "id", ← optional j "label" Json.getStr?, ← str j "rule",
+    ← optional j "rationale" Json.getStr?, ← field j "negated" >>= Json.getBool?,
+    ← arr j "conclusion" parseCondition, ← optional j "premise" parseCondition⟩
+
 def parseBundle (j : Json) : Except String SemanticBundle := do
   let version ← field j "version" >>= Json.getNat?
   if version != 1 then throw "Unsupported bundle version"
@@ -171,7 +176,8 @@ def parseBundle (j : Json) : Except String SemanticBundle := do
     ← arr j "groundFacts" parseFact, ← arr j "physicalTables" parsePhysicalTable,
     ← arr j "requests" parseRequest,
     (← optional j "profile" Json.getStr?).getD "authorization",
-    (← optional j "negation" Json.getStr?).getD "stratified"⟩
+    (← optional j "negation" Json.getStr?).getD "stratified",
+    (← optional j "dataInvariants" (fun v => do (← v.getArr?).toList.mapM parseInvariant)).getD []⟩
 
 def parseWorkerRequest (j : Json) : Except String WorkerRequest := do
   pure ⟨← str j "id", ← field j "bundle" >>= parseBundle⟩
@@ -214,7 +220,21 @@ def valueJson : GroundValue → Json
     Json.mkObj [("kind", "timestamptz"), ("epochMicros", toString epoch),
       ("iso", timestampIso epoch)]
 
+private def optionalField (key : String) (value : Option String) : List (String × Json) :=
+  value.toList.map fun v => (key, .str v)
+
+def proofJson (w : ProofWitness) : Json :=
+  let steps := w.steps.map fun s => Json.mkObj
+    ([("predicate", .str s.fact.predicate), ("terms", .arr (s.fact.terms.map valueJson).toArray)] ++
+      optionalField "assumedBy" s.assumedBy)
+  let assumptions := w.assumptions.map fun a => Json.mkObj
+    ([("id", .str a.id), ("rule", .str a.rule)] ++ optionalField "label" a.label ++
+      optionalField "rationale" a.rationale)
+  Json.mkObj ([("kind", .str "proof"), ("value", .bool w.value), ("steps", .arr steps.toArray)] ++
+    if assumptions.isEmpty then [] else [("assumptions", .arr assumptions.toArray)])
+
 def resultJson : OperationResult → Json
+  | .proof w => proofJson w
   | .boolean value => Json.mkObj [("kind", "boolean"), ("value", value)]
   | .values values => Json.mkObj [("kind", "values"),
       ("values", .arr (values.map valueJson).toArray)]
@@ -281,6 +301,13 @@ def responseJson : WorkerResponse → Json
 def workerResponse (line : String) : Json :=
   match Json.parse line with
   | .error message => responseJson (.error "" "invalid-json" message)
-  | .ok j => responseJson (executeWorker j)
+  | .ok j =>
+    let response := executeWorker j
+    match response, parseWorkerRequest j with
+    | .ok .., .ok req =>
+      if req.bundle.dataInvariants.isEmpty then responseJson response
+      else (responseJson response).setObjVal! "holdsDataInvariants"
+        (toJson (req.bundle.requests.map (holdsAllInvariants req.bundle)))
+    | _, _ => responseJson response
 
 end VerdictSpec

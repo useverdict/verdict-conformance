@@ -599,3 +599,188 @@ test.each(["allow", "deny", "authorize"])(
     }
   },
 );
+
+test("rejects a derived predicate in a data invariant", () => {
+  const bundle = fixture();
+  bundle.dataInvariants = [
+    {
+      id: "base",
+      label: "base",
+      rule: "assume reach(x, y) if edge(x, y)",
+      negated: false,
+      conclusion: [atom("reach", x, y)],
+      premise: atom("edge", x, y),
+    },
+  ];
+  expect(() => validateSemanticBundle(bundle)).toThrow(/base fact/);
+});
+
+import { holdsDataInvariants, verifyProofWitness, verifyGuardedResults } from "../src/index.js";
+import type { ProofWitness, DataInvariantAst } from "../src/index.js";
+
+test("validates each premise branch and distinguishes inactive context from stale facts", () => {
+  const bundle = fixture();
+  const inv: DataInvariantAst = {
+    id: "same",
+    label: "same",
+    negated: false,
+    rule: "assume x = y if edge(x, y)",
+    conclusion: [{ kind: "cmp", op: "eq", left: x, right: y }],
+    premise: atom("edge", x, y),
+  };
+  bundle.dataInvariants = [inv];
+  const request = bundle.requests[0]!;
+  expect(holdsDataInvariants(bundle, request)).toBe(true);
+  request.contextFacts = [bundle.groundFacts[0]!];
+  expect(holdsDataInvariants(bundle, request)).toBe(false);
+  const results = evaluateBundle(bundle);
+  results[0]!.operations.find((o) => o.id === "a")!.result = { kind: "boolean", value: true };
+  expect(verifyGuardedResults(bundle, results)).toBe(true);
+  request.contextFacts = [];
+  expect(verifyGuardedResults(bundle, results)).toBe(false);
+  for (const premise of [
+    { kind: "or", items: [atom("edge", x, y), atom("edge", x, x)] },
+    atom("edge", x, { kind: "global", name: "g", typeName: "Node" }),
+  ] as ConditionAst[]) {
+    expect(() =>
+      validateSemanticBundle({ ...bundle, dataInvariants: [{ ...inv, premise }] }),
+    ).toThrow();
+  }
+});
+
+test("rejects forged metadata, repeated and uncited steps, and false certificates with citations", () => {
+  const bundle = fixture();
+  const request = bundle.requests[0]!;
+  const fact = bundle.groundFacts[0]!;
+  request.contextFacts = [fact];
+  const inv: DataInvariantAst = {
+    id: "copy",
+    label: "copy",
+    rule: "assume edge(x, y) if edge(x, y)",
+    negated: false,
+    conclusion: [atom("edge", x, y)],
+    premise: atom("edge", x, y),
+  };
+  bundle.dataInvariants = [inv];
+  const assumption = { id: inv.id, label: inv.label, rule: inv.rule };
+  const step = { ...fact, assumedBy: "copy" };
+  const goal = { ...fact, id: "proof", kind: "prove" as const };
+  const witness: ProofWitness = {
+    kind: "proof",
+    value: true,
+    steps: [fact],
+    assumptions: [assumption],
+  };
+  const check = (patch: Partial<ProofWitness>) =>
+    verifyProofWitness(bundle, request, goal, { ...witness, ...patch });
+  expect(check({ steps: [step] })).toBe(false);
+  expect(check({ steps: [] })).toBe(true);
+  for (const patch of [
+    { assumptions: [] },
+    { assumptions: [assumption, assumption] },
+    { assumptions: [{ ...assumption, rule: "forged" }] },
+    { steps: [fact, fact] },
+    { steps: [{ ...step, assumedBy: "missing" }] },
+    { value: false, steps: [] },
+  ])
+    expect(check(patch)).toBe(false);
+  request.contextFacts = [];
+  expect(check({})).toBe(false);
+});
+
+test("a partial certificate cannot hide a fact that falsifies a negative premise", () => {
+  const bundle = fixture();
+  const request = bundle.requests[0]!;
+  const fact = bundle.groundFacts[0]!;
+  request.contextFacts = [fact];
+  const inv: DataInvariantAst = {
+    id: "copy",
+    label: "copy",
+    rule: "assume edge(x, y) if blocked(y, x) and not edge(x, y)",
+    negated: false,
+    conclusion: [atom("edge", x, y)],
+    premise: and(atom("blocked", y, x), { kind: "not", predicate: "edge", terms: [x, y] }),
+  };
+  bundle.groundFacts = [fact, { predicate: "blocked", terms: [fact.terms[1]!, fact.terms[0]!] }];
+  bundle.dataInvariants = [inv];
+  const goal = { ...fact, id: "goal", kind: "prove" as const };
+  expect(holdsDataInvariants(bundle, request)).toBe(true);
+  expect(
+    verifyProofWitness(bundle, request, goal, {
+      kind: "proof",
+      value: true,
+      assumptions: [{ id: "copy", label: "copy", rule: inv.rule }],
+      steps: [bundle.groundFacts.at(-1)!, { ...fact, assumedBy: "copy" }],
+    }),
+  ).toBe(false);
+});
+
+test("context elision replays a satisfied equality after the assumed member", () => {
+  const bundle = fixture();
+  const doc = entity("doc"),
+    org = entity("org");
+  const source = { predicate: "doc_org", terms: [doc, org] };
+  const member = { predicate: "rls_tenant", terms: [org] };
+  const goal = { kind: "prove" as const, id: "goal", predicate: "r", terms: [doc] };
+  bundle.declarations.predicates = [
+    { name: "doc_org", argTypes: ["Node", "Node"], kind: "fact" },
+    { name: "rls_tenant", argTypes: ["Node"], kind: "fact", acceptContext: true },
+    { name: "r", argTypes: ["Node"], kind: "derived" },
+  ];
+  const premise = and(atom("doc_org", x, y), atom("rls_tenant", z));
+  const equality: ConditionAst = { kind: "cmp", op: "eq", left: y, right: z };
+  const assumption = {
+    id: "tenant",
+    label: "tenant",
+    rule: "assume y = z if doc_org(x, y) and rls_tenant(z)",
+  };
+  bundle.dataInvariants = [{ ...assumption, negated: false, conclusion: [equality], premise }];
+  bundle.rules = { helpers: [rule("r", [x], and(premise, equality))], allows: [], denies: [] };
+  bundle.groundFacts = [source];
+  const request = { id: "req", operations: [goal], contextFacts: [member], runtimeBindings: {} };
+  bundle.requests = [request];
+  const witness: ProofWitness = {
+    kind: "proof",
+    value: true,
+    steps: [source, { ...member, assumedBy: "tenant" }, goal],
+    assumptions: [assumption],
+  };
+  expect(verifyProofWitness(bundle, request, goal, witness)).toBe(true);
+  expect(verifyProofWitness(bundle, request, goal, { ...witness, steps: [source, goal] })).toBe(
+    false,
+  );
+  expect(verifyProofWitness(bundle, request, goal, { kind: "proof", value: true, steps: [] })).toBe(
+    true,
+  );
+  const other = { predicate: "rls_tenant", terms: [entity("other")] };
+  request.contextFacts.push(other);
+  expect(
+    verifyProofWitness(bundle, request, goal, {
+      kind: "proof",
+      value: true,
+      steps: [source, other, goal],
+    }),
+  ).toBe(false);
+});
+
+test("general authorize proofs ignore an unrelated allow helper global", () => {
+  const bundle = fixture();
+  bundle.profile = "general";
+  bundle.declarations.globals = [{ name: "target", typeName: "Node" }];
+  bundle.declarations.predicates.push(
+    { name: "allow", kind: "derived", argTypes: ["Node"] },
+    { name: "authorize", kind: "fact", argTypes: ["Node"] },
+  );
+  bundle.rules = {
+    helpers: [rule("allow", [{ kind: "global", name: "target", typeName: "Node" }])],
+    allows: [],
+    denies: [],
+  };
+  const goal = { kind: "prove" as const, id: "goal", predicate: "authorize", terms: [entity("a")] };
+  bundle.groundFacts = [{ predicate: "authorize", terms: goal.terms }];
+  bundle.requests = [{ id: "req", operations: [goal], contextFacts: [], runtimeBindings: {} }];
+  expect(evaluateBundle(bundle)[0]!.operations[0]!.result).toEqual({
+    kind: "boolean",
+    value: true,
+  });
+});

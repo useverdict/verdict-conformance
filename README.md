@@ -79,6 +79,8 @@ Each workload runs sequential requests on a single compiled client to catch hot-
 
 ### Stateful scripts (`scripts`)
 
+`verdict-conformance invariants` checks `@data_invariant` policies against satisfying and stale inputs. It compares decisions and verifies proof citations on satisfying requests, checks result types on stale requests, and repeats queries with and without context facts. See the [campaign options](packages/conformance/README.md#data-invariants).
+
 `verdict-conformance scripts` (`--seeds` default `200`) runs multi-step `ScriptBundle` workloads (`setPolicy`, `mutate`, `letGlobal`, and `evaluate` steps) against SDK workers and the reference oracle, verifying policy reloads, fact insertions and deletions, script-level global rebinding, and per-evaluation isolation. Workers receive `{ id, scriptBundle }` and return `{ id, ok: true, requests: RequestResult[] }` for evaluation steps only.
 
 ### Malformed input safety (`fuzz:negative`)

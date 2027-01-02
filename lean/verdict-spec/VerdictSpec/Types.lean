@@ -190,6 +190,34 @@ structure RuleGroups where
 def RuleGroups.all (rules : RuleGroups) : List RuleAst :=
   rules.helpers ++ rules.allows ++ rules.denies
 
+structure DataInvariantAst where
+  id : String
+  label : Option String
+  rule : String
+  rationale : Option String
+  negated : Bool
+  conclusion : List ConditionAst
+  premise : Option ConditionAst
+  deriving Repr
+
+structure ProofAssumption where
+  id : String
+  label : Option String
+  rule : String
+  rationale : Option String
+  deriving Repr, DecidableEq
+
+structure ProofStep where
+  fact : Fact
+  assumedBy : Option String := none
+  deriving Repr, DecidableEq
+
+structure ProofWitness where
+  value : Bool
+  steps : List ProofStep
+  assumptions : List ProofAssumption := []
+  deriving Repr, DecidableEq
+
 structure SemanticBundle where
   version : Nat
   seed : String
@@ -203,6 +231,7 @@ structure SemanticBundle where
   requests : List BundleRequest
   profile : String := "authorization"
   negation : String := "stratified"
+  dataInvariants : List DataInvariantAst := []
   deriving Repr
 
 structure WorkerRequest where
@@ -211,6 +240,7 @@ structure WorkerRequest where
   deriving Repr
 
 inductive OperationResult where
+  | proof (witness : ProofWitness)
   | boolean (value : Bool)
   | values (values : List GroundValue)
   | tuples (tuples : List (List GroundValue))

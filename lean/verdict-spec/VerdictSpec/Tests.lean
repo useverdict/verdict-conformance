@@ -1,3 +1,4 @@
+import VerdictSpec.Invariant
 import VerdictSpec.Json
 
 namespace VerdictSpec
@@ -116,5 +117,58 @@ private def wireInt (value : String) := Lean.Json.mkObj [("kind", "int"), ("valu
 #guard (parseValue (wireInt "-0")).toOption.isNone
 #guard (parseValue (wireInt "+1")).toOption.isNone
 #guard (parseValue (wireInt "-9223372036854775808")).toOption == some (.int (-9223372036854775808))
+
+
+private def invariantFixture : SemanticBundle :=
+  { version := 1, seed := "case", level := "deductive", capabilities := [],
+    declarations := ⟨[], [⟨"member",["string"],"fact",true⟩, ⟨"p",["string"],"fact",false⟩], [], []⟩,
+    rules := ⟨[],[],[]⟩, renderedPolicyVd := "", groundFacts := [⟨"p",[.string "a"]⟩],
+    physicalTables := [], requests := [],
+    dataInvariants := [⟨"current",some "current","assume x = \"a\" if member(x)",none,false,
+      [.cmp .eq x (.const (.string "a"))],some (.atom "member" [x])⟩] }
+
+private def contextRequest (facts : List Fact) : BundleRequest := ⟨"r",[],facts,[]⟩
+#guard (validateBundle invariantFixture).toOption.isSome
+#guard holdsAllInvariants invariantFixture (contextRequest [])
+#guard !holdsAllInvariants invariantFixture (contextRequest [⟨"member",[.string "b"]⟩])
+#guard holdsAllInvariants invariantFixture (contextRequest [⟨"member",[.string "a"]⟩])
+#guard !invariantActive invariantFixture (contextRequest []) (invariantFixture.dataInvariants.head?.getD ⟨"",none,"",none,false,[],none⟩)
+private def memberFact : Fact := ⟨"member",[.string "a"]⟩
+private def contextProof : ProofWitness :=
+  ⟨true,[⟨memberFact,some "current"⟩],invariantFixture.dataInvariants.map assumptionOf⟩
+#guard verifyAssumedProofWitness invariantFixture (contextRequest [memberFact]) memberFact contextProof
+#guard !verifyAssumedProofWitness invariantFixture (contextRequest []) memberFact contextProof
+
+
+private def orgFact : Fact := ⟨"doc_org", [.string "doc", .string "org"]⟩
+private def tenantFact : Fact := ⟨"rls_tenant", [.string "org"]⟩
+private def docGoal : Fact := ⟨"r", [.string "doc"]⟩
+private def tenantPolicy : SemanticBundle :=
+  let body : List ConditionAst := [.atom "doc_org" [x,y], .atom "rls_tenant" [z]]
+  { invariantFixture with
+    declarations := ⟨[],[⟨"doc_org",["string","string"],"fact",false⟩,
+      ⟨"rls_tenant",["string"],"fact",true⟩,⟨"r",["string"],"derived",false⟩],[],[]⟩
+    groundFacts := [orgFact]
+    rules := ⟨[⟨"r","r",[x],some (.and (body ++ [.cmp .eq y z]))⟩],[],[]⟩
+    dataInvariants := [⟨"tenant",some "tenant","assume y = z if doc_org(x, y) and rls_tenant(z)",
+      none,false,[.cmp .eq y z],some (.and body)⟩] }
+private def tenantWitness : ProofWitness :=
+  ⟨true,[⟨orgFact,none⟩,⟨tenantFact,some "tenant"⟩,⟨docGoal,none⟩],tenantPolicy.dataInvariants.map assumptionOf⟩
+#guard verifyAssumedProofWitness tenantPolicy (contextRequest [tenantFact]) docGoal tenantWitness
+#guard verifyAssumedProofWitness tenantPolicy (contextRequest [tenantFact]) docGoal ⟨true,[],[]⟩
+#guard !verifyAssumedProofWitness tenantPolicy (contextRequest [tenantFact]) docGoal
+  { tenantWitness with steps := [⟨orgFact,none⟩,⟨docGoal,none⟩] }
+
+private def generalAuthorize : SemanticBundle :=
+  let goal : Fact := ⟨"authorize",[.string "a"]⟩
+  { invariantFixture with
+    profile := "general"
+    declarations := ⟨[],[⟨"allow",["string"],"derived",false⟩,⟨"authorize",["string"],"fact",false⟩],
+      [⟨"target","string"⟩],[]⟩
+    groundFacts := [goal]
+    dataInvariants := []
+    rules := ⟨[⟨"allow","allow",[.global "target" "string"],none⟩],[],[]⟩
+    requests := [⟨"req",[],[],[("goal",.prove goal)]⟩] }
+#guard (evalBundle generalAuthorize).toOption == some [("req",[("goal",.boolean true)])]
 
 end VerdictSpec
