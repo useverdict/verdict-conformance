@@ -1,5 +1,11 @@
 # @useverdict/oracle
 
+## 0.4.0
+
+### Minor Changes
+
+- 5f75711: Validate and evaluate data invariants, verify assumption-backed proof witnesses, and run the `invariants` campaign against satisfying and stale data.
+
 ## 0.3.0
 
 ### Minor Changes

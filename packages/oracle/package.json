@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/oracle",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Dependency-free reference evaluator for Verdict SemanticBundle conformance",
   "keywords": [
     "authorization",
